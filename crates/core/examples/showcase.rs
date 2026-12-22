@@ -36,7 +36,9 @@ fn main() {
         (View::Graph, Place::Left, 450, 250),
     ] {
         let cfg = Config { view, place, ..Config::default() };
-        let mut p = Scene::new(&cfg, &r, SCALE).draw();
+        let mut room = Room::default();
+        room.update(&r, 0.0);
+        let mut p = Scene::new(&cfg, &r, &room, SCALE).draw();
         if let Some(g) = p.graph {
             let mut graph = Graph::new(40.0 * SCALE as f64, g.h as usize, 1.4 * SCALE, 30.0);
             let (mut t, mut seed) = (0.0f64, 7u32);

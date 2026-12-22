@@ -64,18 +64,22 @@ struct Window {
     note: Option<(Key, String)>,
 }
 
+fn set_fonts(ctx: &Context) {
+    let mut f = FontDefinitions::empty();
+    for (name, family, data) in [
+        ("regular", FontFamily::Proportional, &include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf")[..]),
+        ("bold", FontFamily::Name("bold".into()), &include_bytes!("../../../assets/fonts/NotoSans-SemiBold.ttf")[..]),
+    ] {
+        f.font_data.insert(name.into(), FontData::from_static(data).into());
+        f.families.insert(family, vec![name.into()]);
+    }
+    f.families.insert(FontFamily::Monospace, vec!["regular".into()]);
+    ctx.set_fonts(f);
+}
+
 impl Window {
     fn new(cc: &eframe::CreationContext) -> Self {
-        let mut f = FontDefinitions::empty();
-        for (name, family, data) in [
-            ("regular", FontFamily::Proportional, &include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf")[..]),
-            ("bold", FontFamily::Name("bold".into()), &include_bytes!("../../../assets/fonts/NotoSans-SemiBold.ttf")[..]),
-        ] {
-            f.font_data.insert(name.into(), FontData::from_static(data).into());
-            f.families.insert(family, vec![name.into()]);
-        }
-        f.families.insert(FontFamily::Monospace, vec!["regular".into()]);
-        cc.egui_ctx.set_fonts(f);
+        set_fonts(&cc.egui_ctx);
         cc.egui_ctx.set_theme(Theme::Dark);
         cc.egui_ctx.send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Dark));
         cc.egui_ctx.all_styles_mut(|s| {
@@ -96,19 +100,12 @@ impl Window {
         };
         let path = system::config_path();
         let cfg = Config::load(&path);
-        let mut w = Self {
-            tab,
-            programs: Vec::new(),
-            programs_at: None,
-            welcome: !cfg.welcomed,
-            cfg,
-            path,
-            stamp: None,
-            picking: None,
-            note: None,
-        };
+        let mut w = Self::with(cfg, path, tab);
         w.stamp = w.modified();
         w
+    }
+    fn with(cfg: Config, path: PathBuf, tab: Tab) -> Self {
+        Self { tab, programs: Vec::new(), programs_at: None, welcome: !cfg.welcomed, cfg, path, stamp: None, picking: None, note: None }
     }
     fn modified(&self) -> Option<SystemTime> {
         std::fs::metadata(&self.path).and_then(|m| m.modified()).ok()
@@ -194,13 +191,14 @@ impl Window {
         }
     }
 
-    fn view_and_place(&mut self, ui: &mut Ui) {
+    fn view_choice(&mut self, ui: &mut Ui) {
         title(ui, "View");
         if let Some(v) = choice(ui, &View::ALL, self.cfg.view, View::title) {
             self.cfg.view = v;
             self.save();
         }
-        ui.add_space(10.0);
+    }
+    fn place_choice(&mut self, ui: &mut Ui) {
         title(ui, "Position");
         if let Some(p) = choice(ui, &Place::ALL, self.cfg.place, Place::title) {
             self.cfg.place = p;
@@ -208,7 +206,8 @@ impl Window {
         }
     }
 
-    fn table(&mut self, ui: &mut Ui) -> bool {
+    /// What the chosen view shows. Only that view: the overlay on the screen changes along with it.
+    fn readings(&mut self, ui: &mut Ui) -> bool {
         type Field = fn(&mut Metrics) -> &mut bool;
         let rows: [(&str, Field); 7] = [
             ("Temperature", |m| &mut m.temp),
@@ -219,32 +218,25 @@ impl Window {
             ("1% low", |m| &mut m.low1),
             ("Frame time graph", |m| &mut m.graph),
         ];
+        let view = self.cfg.view;
+        let default = *Config::default().metrics_mut(view);
         let mut changed = false;
-        let full = ui.available_width();
-        let (col, h) = (88.0, 30.0);
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let line = |ui: &mut Ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(full, 1.0), Sense::hover());
-            ui.painter().rect_filled(r, CornerRadius::ZERO, LINE);
-        };
-        ui.horizontal(|ui| {
-            ui.allocate_exact_size(vec2(full - col * 3.0, 24.0), Sense::hover());
-            for v in View::ALL {
-                let (r, _) = ui.allocate_exact_size(vec2(col, 24.0), Sense::hover());
-                let color = if v == self.cfg.view { MINT } else { MUTED };
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, v.title(), font(13.0), color);
+        Frame::new().fill(PANEL).corner_radius(10).inner_margin(Margin { left: 14, right: 14, top: 8, bottom: 6 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal(|ui| {
+                ui.set_min_height(32.0);
+                ui.label(RichText::new(format!("{} shows", view.title())).font(font(13.0)).color(MUTED));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if text_button(ui, "Reset", *self.cfg.metrics() != default) {
+                        *self.cfg.metrics_mut(view) = default;
+                        changed = true;
+                    }
+                });
+            });
+            for (name, field) in rows {
+                changed |= check_row(ui, name, field(self.cfg.metrics_mut(view)));
             }
         });
-        for (name, field) in rows {
-            line(ui);
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(full - col * 3.0, h), Sense::hover());
-                ui.painter().text(r.left_center(), Align2::LEFT_CENTER, name, font(14.0), TEXT);
-                for v in View::ALL {
-                    changed |= check(ui, col, h, field(self.cfg.metrics_mut(v)), &format!("{name}, {}", v.title()));
-                }
-            });
-        }
         changed
     }
 
@@ -276,10 +268,11 @@ impl Window {
         }
     }
     fn look_page(&mut self, ui: &mut Ui) -> bool {
-        self.view_and_place(ui);
+        self.view_choice(ui);
+        ui.add_space(2.0);
+        let mut changed = self.readings(ui);
         ui.add_space(12.0);
-        title(ui, "What each view shows");
-        let mut changed = ui.scope(|ui| self.table(ui)).inner;
+        self.place_choice(ui);
         ui.add_space(12.0);
         title(ui, "Size and background");
         changed |= slider(ui, &mut self.cfg.font_px, 10..=24, 1.0, "Font size", " px");
@@ -352,7 +345,9 @@ impl Window {
                 .color(MUTED),
         );
         ui.add_space(12.0);
-        self.view_and_place(ui);
+        self.view_choice(ui);
+        ui.add_space(10.0);
+        self.place_choice(ui);
         ui.add_space(12.0);
         title(ui, "Hotkey");
         self.key_row(ui, Key::Toggle);
@@ -417,7 +412,8 @@ fn full_height() -> f32 {
 
 fn main() -> eframe::Result {
     system::safe_dll_search();
-    if system::focus_existing() {
+    // with settings of its own (see CONTRIBUTING.md) it is a test copy that may run beside the real one
+    if std::env::var_os("MINIMON_DIR").is_none() && system::focus_existing() {
         return Ok(());
     }
     let welcome = !Config::load(&system::config_path()).welcomed;
@@ -431,4 +427,86 @@ fn main() -> eframe::Result {
         .with_maximize_button(false);
     let options = eframe::NativeOptions { viewport, centered: true, persist_window: false, ..Default::default() };
     eframe::run_native("minimon-settings", options, Box::new(|cc| Ok(Box::new(Window::new(cc)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The look page without a window: clicks go straight to the interface.
+    struct Page {
+        ctx: Context,
+        w: Window,
+        dir: PathBuf,
+    }
+    impl Page {
+        fn new(name: &str, cfg: Config) -> Self {
+            let dir = std::env::temp_dir().join(format!("minimon-page-{name}-{}", std::process::id()));
+            let ctx = Context::default();
+            set_fonts(&ctx);
+            let mut p = Self { ctx, w: Window::with(cfg, dir.join("config.toml"), Tab::Overlay), dir };
+            p.frame(vec![]);
+            p.frame(vec![]);
+            p
+        }
+        /// Draws one frame and returns every text on it with its place.
+        fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Rect)> {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 700.0))), events, ..Default::default() };
+            let w = &mut self.w;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                CentralPanel::default().show(ui, |ui| w.all_settings(ui));
+            });
+            out.textures_delta.clear(); // nothing is drawn for real
+            let mut texts = Vec::new();
+            for s in std::mem::take(&mut out.shapes) {
+                if let Shape::Text(t) = s.shape {
+                    texts.push((t.galley.text().to_string(), t.visual_bounding_rect()));
+                }
+            }
+            texts
+        }
+        fn click(&mut self, text: &str) {
+            let at = self.frame(vec![]).into_iter().find(|t| t.0 == text).unwrap_or_else(|| panic!("no {text:?} on the page")).1.center();
+            let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.frame(vec![button(true)]);
+            self.frame(vec![button(false)]);
+        }
+        fn has(&mut self, text: &str) -> bool {
+            self.frame(vec![]).iter().any(|t| t.0 == text)
+        }
+    }
+    impl Drop for Page {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn readings_belong_to_the_chosen_view() {
+        let mut p = Page::new("views", Config::default());
+        assert!(p.has("Minimal shows") && !p.has("Graph shows"));
+        p.click("Power, W");
+        assert!(p.w.cfg.views.minimal.power, "ticked for the chosen view");
+        p.click("Graph");
+        assert_eq!(p.w.cfg.view, View::Graph);
+        assert!(p.has("Graph shows") && !p.has("Minimal shows"));
+        p.click("Frame time graph");
+        assert!(!p.w.cfg.views.graph.graph);
+        assert_eq!(p.w.cfg.views.detailed, Views::default().detailed, "other views are left alone");
+        assert_eq!(Config::load(&p.w.path), p.w.cfg, "saved at once");
+    }
+    #[test]
+    fn reset_brings_back_only_this_view() {
+        let mut cfg = Config::default();
+        cfg.views.minimal.low1 = true;
+        cfg.views.minimal.temp = false;
+        cfg.views.graph.fps = false;
+        let mut p = Page::new("reset", cfg);
+        p.click("Reset");
+        assert_eq!(p.w.cfg.views.minimal, Views::default().minimal);
+        assert!(!p.w.cfg.views.graph.fps, "the graph view keeps its own changes");
+        p.click("Reset"); // nothing left to do, nothing breaks
+        assert_eq!(p.w.cfg.views.minimal, Views::default().minimal);
+    }
 }

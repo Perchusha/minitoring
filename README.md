@@ -17,7 +17,7 @@ A tiny overlay for Windows games: FPS, 0.1% lows, frame times, temperatures, loa
 Windows will probably say that it doesn't know the publisher, because the installer isn't signed. Choose **More info**, then **Run anyway**. The installer is built by GitHub from the code in this repository, and you can check that yourself:
 
 ```powershell
-gh attestation verify Minimon-Setup-0.1.2.exe --repo Perchusha/minimon
+gh attestation verify Minimon-Setup-<version>.exe --repo Perchusha/minimon
 ```
 
 ## Using it

@@ -13,7 +13,7 @@
 Windows, скорее всего, предупредит о неизвестном издателе: у установщика нет платной подписи. Нажми **Подробнее**, затем **Выполнить в любом случае**. Установщик собирает сам GitHub из кода этого репозитория, и это можно проверить:
 
 ```powershell
-gh attestation verify Minimon-Setup-0.1.2.exe --repo Perchusha/minimon
+gh attestation verify Minimon-Setup-<version>.exe --repo Perchusha/minimon
 ```
 
 ## Как пользоваться

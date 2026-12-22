@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 - 2026-12-22
+
+- The settings show the readings of the chosen view right under it, with a **Reset** button that brings back the defaults.
+- The gaps in the one-line views follow one rule: the same between groups and the same inside a group, in every view.
+- The place for a number grows at once and shrinks after half a minute, so a load that flickers between 99% and 100% doesn't move the rest.
+
 ## 0.1.2 - 2026-12-22
 
 The first public release.

@@ -55,6 +55,7 @@ struct App {
     graph: Option<(GraphWindow, Rect)>,
     device: Option<graph_win::Device>,
     scene: Option<Scene>,
+    room: Room,
     sensors: Option<sensors::Sensors>,
     session: Option<frames::Session>,
     session_failed: bool,
@@ -343,8 +344,9 @@ impl App {
             r.low01 = m.low01.then(|| self.stats.low(0.001)).flatten();
             r.low1 = m.low1.then(|| self.stats.low(0.01)).flatten();
         }
+        self.room.update(&r, now());
         let area = self.area();
-        let scene = Scene::new(&self.cfg, &r, area.scale);
+        let scene = Scene::new(&self.cfg, &r, &self.room, area.scale);
         if self.scene.as_ref() != Some(&scene) {
             let p = scene.draw();
             self.size = (p.canvas.w as i32, p.canvas.h as i32);
@@ -645,6 +647,7 @@ fn main() {
             graph: None,
             device: None,
             scene: None,
+            room: Room::default(),
             sensors: None,
             session: None,
             session_failed: false,

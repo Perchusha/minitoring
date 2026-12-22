@@ -3,6 +3,7 @@ use eframe::egui::*;
 
 pub const BG: Color32 = Color32::from_rgb(0x15, 0x1B, 0x20);
 pub const FIELD: Color32 = Color32::from_rgb(0x20, 0x28, 0x2F);
+pub const PANEL: Color32 = Color32::from_rgb(0x1B, 0x22, 0x28);
 pub const HOVER: Color32 = Color32::from_rgb(0x2A, 0x34, 0x3C);
 pub const EDGE: Color32 = Color32::from_rgb(0x46, 0x52, 0x5C);
 pub const LINE: Color32 = Color32::from_rgb(0x2C, 0x36, 0x3E);
@@ -109,13 +110,16 @@ pub fn row<R>(ui: &mut Ui, h: f32, text: &str, right: impl FnOnce(&mut Ui) -> R)
     .inner
 }
 
-pub fn check(ui: &mut Ui, w: f32, h: f32, on: &mut bool, name: &str) -> bool {
-    let (cell, mut r) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+/// A name with a tick box on the right; the whole row can be clicked.
+pub fn check_row(ui: &mut Ui, name: &str, on: &mut bool) -> bool {
+    let (rect, mut r) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
     }
-    let b = Rect::from_center_size(cell.center(), Vec2::splat(18.0));
+    ui.painter().hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, LINE));
+    ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, name, font(14.0), TEXT);
+    let b = Rect::from_center_size(pos2(rect.right() - 9.0, rect.center().y), Vec2::splat(18.0));
     let fill = if *on {
         MINT
     } else if r.hovered() {
@@ -135,6 +139,22 @@ pub fn check(ui: &mut Ui, w: f32, h: f32, on: &mut bool, name: &str) -> bool {
     let changed = r.changed();
     r.on_hover_cursor(CursorIcon::PointingHand);
     changed
+}
+/// A button without a frame, greyed out when there is nothing for it to do.
+pub fn text_button(ui: &mut Ui, text: &str, enabled: bool) -> bool {
+    let g = ui.painter().layout_no_wrap(text.to_string(), bold(13.0), if enabled { MINT } else { EDGE });
+    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 4.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    if r.hovered() && enabled {
+        ui.painter().hline(rect.left() + 2.0..=rect.right() - 2.0, rect.center().y + 8.0, Stroke::new(1.0, MINT));
+    }
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, TEXT);
+    focus_ring(ui, &r, 4);
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, text));
+    if enabled {
+        r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    } else {
+        false
+    }
 }
 
 /// A key drawn like a keycap.
