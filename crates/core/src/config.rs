@@ -1,0 +1,206 @@
+//! The settings file. Both the overlay and the settings window read and write it.
+use crate::games::Rule;
+use crate::hotkey::{Hotkey, CTRL, SHIFT};
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path};
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    #[default]
+    Minimal,
+    Detailed,
+    Graph,
+}
+impl View {
+    pub const ALL: [View; 3] = [View::Minimal, View::Detailed, View::Graph];
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % 3]
+    }
+    pub fn title(self) -> &'static str {
+        ["Minimal", "Detailed", "Graph"][self as usize]
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+impl Place {
+    pub const ALL: [Place; 3] = [Place::Left, Place::Center, Place::Right];
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % 3]
+    }
+    pub fn title(self) -> &'static str {
+        ["Left", "Center", "Right"][self as usize]
+    }
+}
+
+/// What one view shows.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct Metrics {
+    pub temp: bool,
+    pub load: bool,
+    pub power: bool,
+    pub fps: bool,
+    pub low01: bool,
+    pub low1: bool,
+    pub graph: bool,
+}
+impl Default for Metrics {
+    fn default() -> Self {
+        Self { temp: true, load: true, power: false, fps: true, low01: false, low1: false, graph: false }
+    }
+}
+impl Metrics {
+    pub fn needs_frames(&self) -> bool {
+        self.fps || self.low01 || self.low1 || self.graph
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Views {
+    pub minimal: Metrics,
+    pub detailed: Metrics,
+    pub graph: Metrics,
+}
+impl Default for Views {
+    fn default() -> Self {
+        let detailed = Metrics { power: true, low01: true, ..Metrics::default() };
+        Self { minimal: Metrics::default(), detailed, graph: Metrics { graph: true, ..detailed } }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub toggle: Hotkey,
+    pub next_view: Hotkey,
+    pub next_place: Hotkey,
+}
+impl Default for Hotkeys {
+    fn default() -> Self {
+        const F6: u16 = 0x75;
+        Self { toggle: Hotkey::new(0, F6), next_view: Hotkey::new(SHIFT, F6), next_place: Hotkey::new(CTRL, F6) }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Config {
+    pub visible: bool,
+    pub view: View,
+    pub place: Place,
+    /// Text height in pixels at 100% display scaling.
+    pub font_px: u32,
+    /// Background density, 0 to 100.
+    pub opacity: u32,
+    /// Also show the overlay when the active window is not a game.
+    pub on_desktop: bool,
+    pub autostart: bool,
+    pub welcomed: bool,
+    pub hotkeys: Hotkeys,
+    pub views: Views,
+    /// Programs the person marked as a game or not a game.
+    pub apps: Vec<Rule>,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            view: View::Minimal,
+            place: Place::Left,
+            font_px: 13,
+            opacity: 80,
+            on_desktop: true,
+            autostart: true,
+            welcomed: false,
+            hotkeys: Hotkeys::default(),
+            views: Views::default(),
+            apps: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    pub fn metrics(&self) -> &Metrics {
+        match self.view {
+            View::Minimal => &self.views.minimal,
+            View::Detailed => &self.views.detailed,
+            View::Graph => &self.views.graph,
+        }
+    }
+    pub fn metrics_mut(&mut self, view: View) -> &mut Metrics {
+        match view {
+            View::Minimal => &mut self.views.minimal,
+            View::Detailed => &mut self.views.detailed,
+            View::Graph => &mut self.views.graph,
+        }
+    }
+    fn sane(mut self) -> Self {
+        self.font_px = self.font_px.clamp(9, 40);
+        self.opacity = self.opacity.min(100);
+        self
+    }
+    /// A missing file gives the defaults; a damaged one is kept beside as `.bad`, never silently lost.
+    pub fn load(path: &Path) -> Self {
+        let Ok(text) = fs::read_to_string(path) else { return Self::default() };
+        match toml::from_str::<Config>(&text) {
+            Ok(c) => c.sane(),
+            Err(_) => {
+                let _ = fs::copy(path, path.with_extension("toml.bad"));
+                Self { welcomed: true, ..Self::default() }
+            }
+        }
+    }
+    /// Written to a temporary file first, so a crash can't leave half a file.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
+        let tmp = path.with_extension("toml.tmp");
+        fs::write(&tmp, text)?;
+        fs::rename(&tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("minimon-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+    #[test]
+    fn save_and_load() {
+        let p = dir("save").join("config.toml");
+        let mut c = Config { view: View::Graph, place: Place::Right, font_px: 15, ..Config::default() };
+        c.hotkeys.toggle = Hotkey::parse("Ctrl+Alt+M").unwrap();
+        c.views.minimal.power = true;
+        crate::games::set_rule(&mut c.apps, r"D:\Игры\a.exe", true);
+        c.save(&p).unwrap();
+        assert_eq!(Config::load(&p), c);
+        fs::remove_dir_all(p.parent().unwrap()).unwrap();
+    }
+    #[test]
+    fn partial_and_damaged_files() {
+        let d = dir("bad");
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("config.toml");
+        fs::write(&p, "view = \"graph\"\nfont_px = 900\n").unwrap();
+        let c = Config::load(&p);
+        assert_eq!((c.view, c.font_px, c.opacity), (View::Graph, 40, 80));
+        fs::write(&p, "view = [[[").unwrap();
+        assert_eq!(Config::load(&p).view, View::Minimal);
+        assert!(d.join("config.toml.bad").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+}

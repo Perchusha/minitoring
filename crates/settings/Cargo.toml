@@ -1,0 +1,19 @@
+[package]
+name = "minimon-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[dependencies]
+minimon-core = { path = "../core" }
+minimon-win = { path = "../win" }
+eframe = { version = "0.38", default-features = false, features = ["glow"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101"
+features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"]
+
+[build-dependencies]
+embed-resource = "3"

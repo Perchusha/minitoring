@@ -1,0 +1,83 @@
+# Minimon
+
+[![CI](https://github.com/Perchusha/minimon/actions/workflows/ci.yml/badge.svg)](https://github.com/Perchusha/minimon/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Perchusha/minimon)](https://github.com/Perchusha/minimon/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/Perchusha/minimon)](LICENSE)
+
+A tiny overlay for Windows games: FPS, 0.1% lows, frame times, temperatures, load and power. It lives in the tray and takes about 12 MB of memory.
+
+[Русская версия](README.ru.md)
+
+![The three views of Minimon: a one-line pill, a card and a card with a frame time graph](docs/overlay.png)
+
+## Download
+
+**[Get the latest installer](https://github.com/Perchusha/minimon/releases/latest)** for 64-bit Windows 10 (1809 or newer) or Windows 11.
+
+Windows will probably say that it doesn't know the publisher, because the installer isn't signed. Choose **More info**, then **Run anyway**. The installer is built by GitHub from the code in this repository, and you can check that yourself:
+
+```powershell
+gh attestation verify Minimon-Setup-0.1.2.exe --repo Perchusha/minimon
+```
+
+## Using it
+
+| Key | What it does |
+|---|---|
+| `F6` | Shows or hides the overlay |
+| `Shift + F6` | Next view: Minimal, Detailed, Graph |
+| `Ctrl + F6` | Next position: left, center, right |
+
+Click the tray icon for the settings: which readings each view shows, font size, background, hotkeys and start with Windows. Right-click it for a quick menu.
+
+![The settings window](docs/settings.png)
+
+**Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. In a game the overlay stays inside its window and counts FPS. If Minimon got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open.
+
+## What it costs
+
+Measured on a Ryzen 7 9800X3D and an RTX 5080 at 2560 × 1440.
+
+| | Memory | Processor |
+|---|---|---|
+| Hidden | 12 MB | 0% |
+| Minimal or Detailed | 12 MB | up to 0.01% |
+| Graph | 20 MB | up to 0.02% |
+
+With the graph on and the graphics card fully loaded, a test program ran at 377 FPS instead of 379.
+
+It stays this small because the sensors are read once a second, the picture is redrawn only when a number changes, and the graph is slid along by Windows itself. When the overlay is hidden, nothing is measured.
+
+## Where the numbers come from
+
+| Reading | Source | Works with |
+|---|---|---|
+| FPS and frame times | Windows' own frame events | DirectX 9 to 12, OpenGL, Vulkan |
+| Processor temperature | The [PawnIO](https://pawnio.eu) driver | AMD Ryzen, Intel |
+| Processor power | Windows' energy meter | Processors that Windows has a meter for |
+| Graphics card temperature and load | Windows, as in Task Manager | Any card |
+| Graphics card power | Windows and the card's driver | NVIDIA, AMD |
+
+Nothing is loaded into the game. Minimon needs administrator rights to see frame events; the installer sets it up so that Windows asks only once.
+
+**Tested so far** on one computer, with a Ryzen processor and an NVIDIA card. The frame count was checked against test programs using DirectX 9, DirectX 11 and OpenGL. Vulkan, Intel processors and AMD cards are supported but haven't been tried yet, so [reports](https://github.com/Perchusha/minimon/issues) are very welcome.
+
+## Good to know
+
+- Old games in exclusive full screen may cover the overlay. Borderless and windowed modes work.
+- AMD cards before the RX 7000 series report the power of the chip, not of the whole card, so the number is lower.
+- Intel graphics cards don't show power.
+- 0.1% lows appear after the first thousand frames.
+- Without PawnIO everything works except the processor temperature. Uninstalling Minimon leaves PawnIO in place, because other programs may use it.
+
+## SteamOS
+
+SteamOS already has an overlay, MangoHud. [`steamos/presets.conf`](steamos/presets.conf) gives it a look close to Minimon's: copy the file to `~/.config/MangoHud/`. It hasn't been tried on a real device yet.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build Minimon and where things are. For a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE). Minimon includes the Noto Sans font (OFL 1.1) and two unmodified modules from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) (LGPL 2.1). The full list is in [THIRD-PARTY.txt](assets/THIRD-PARTY.txt).

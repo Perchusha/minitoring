@@ -1,0 +1,15 @@
+[package]
+name = "minimon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No OS calls here: everything in this crate also builds for Linux.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+ab_glyph = "0.2"
+
+[dev-dependencies]
+png = "0.18"

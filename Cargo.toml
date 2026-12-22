@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/win", "crates/app", "crates/settings"]
+
+[workspace.package]
+version = "0.1.2"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Perchusha/minimon"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

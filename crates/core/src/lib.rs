@@ -1,0 +1,9 @@
+//! Platform-independent part of Minimon: settings, frame statistics, overlay drawing.
+pub mod canvas;
+pub mod config;
+pub mod games;
+pub mod graph;
+pub mod hotkey;
+pub mod ipc;
+pub mod overlay;
+pub mod stats;

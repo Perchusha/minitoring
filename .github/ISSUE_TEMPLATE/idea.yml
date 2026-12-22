@@ -1,0 +1,10 @@
+name: Idea
+description: Something Minimon could do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do, and what gets in the way now?
+    validations:
+      required: true
