@@ -1,12 +1,16 @@
 //! CPU and GPU readings. Each source is opened once; one that is missing simply gives `None`.
 use crate::util::{log, wide};
-use minimon_core::{config::Metrics, overlay::Unit};
+use minimon_core::{
+    config::Metrics,
+    overlay::{Readings, Unit},
+};
 use std::ffi::c_void;
 use windows::core::{s, GUID, PCSTR, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
 
@@ -32,6 +36,42 @@ impl CpuLoad {
         (self.idle, self.total) = (idle, total);
         (!first && dt > 0).then(|| (100.0 * (1.0 - di as f64 / dt as f64)) as f32)
     }
+}
+
+/// Load of the busiest core. A game often waits for one core while the average looks low.
+#[derive(Default)]
+struct Cores(Vec<(i64, i64)>); // (idle, total) of each
+impl Cores {
+    fn read(&mut self) -> Option<f32> {
+        const TIMES: i32 = 8;
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        struct Times {
+            idle: i64,
+            kernel: i64, // includes idle
+            user: i64,
+            other: [i64; 3],
+        }
+        let mut t = [Times::default(); 64];
+        let mut size = 0;
+        if unsafe { NtQuerySystemInformation(TIMES, t.as_mut_ptr() as *mut c_void, size_of_val(&t) as u32, &mut size) } != 0 {
+            return None;
+        }
+        let new: Vec<_> = t[..size as usize / size_of::<Times>()].iter().map(|t| (t.idle, t.kernel + t.user)).collect();
+        let old = std::mem::replace(&mut self.0, new);
+        if old.len() != self.0.len() {
+            return None;
+        }
+        let load = |(a, b): (&(i64, i64), &(i64, i64))| 100.0 * (1.0 - (b.0 - a.0) as f32 / (b.1 - a.1).max(1) as f32);
+        old.iter().zip(&self.0).map(load).reduce(f32::max).map(|v| v.clamp(0.0, 100.0))
+    }
+}
+
+const GB: f32 = 1073741824.0;
+fn memory_in_use() -> Option<f32> {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    unsafe { GlobalMemoryStatusEx(&mut m).ok()? };
+    Some((m.ullTotalPhys - m.ullAvailPhys) as f32 / GB)
 }
 
 // ---- CPU watts: Windows' energy meter, no driver of ours needed ----
@@ -248,7 +288,12 @@ struct Statistics {
     luid: [u32; 2],
     process: *mut c_void,
     result: [u64; 97],
-    engine: u64,
+    /// number of the engine or memory segment that is asked about
+    index: u64,
+}
+#[link(name = "ntdll", kind = "raw-dylib")]
+extern "system" {
+    fn NtQuerySystemInformation(class: i32, data: *mut c_void, size: u32, needed: *mut u32) -> i32;
 }
 #[link(name = "gdi32", kind = "raw-dylib")]
 extern "system" {
@@ -258,10 +303,16 @@ extern "system" {
     fn D3DKMTCloseAdapter(handle: *const u32) -> i32;
 }
 
+const ADAPTER: i32 = 0;
+const SEGMENT: i32 = 3;
+const ENGINE: i32 = 5;
+
 struct Gpu {
     a: Adapter,
     last: Option<(u64, f64)>,
     power: Option<Power>,
+    /// The segments that are the card's own memory.
+    own_memory: Vec<u64>,
 }
 /// Where the watts come from; found out when a view first asks for them.
 enum Power {
@@ -308,16 +359,34 @@ impl Gpu {
             for a in all.iter().filter(|a| a.handle != best.handle) {
                 D3DKMTCloseAdapter(&a.handle);
             }
-            let mut g = Self { a: best, last: None, power: None };
-            g.busy()?;
+            let mut g = Self { a: best, last: None, power: None, own_memory: Vec::new() };
+            g.busy()?; // nothing for the software adapter of a computer without a graphics driver
+            let segments = g.ask(ADAPTER, 0).map_or(0, |r| r[0] as u32 as u64);
+            let shared = |r: &[u64; 97]| r[5] as u32 != 0; // the part that is ordinary system memory
+            g.own_memory = (0..segments.min(32)).filter(|&i| g.ask(SEGMENT, i).is_some_and(|r| !shared(&r))).collect();
             Some(g)
         }
     }
-    /// How long the 3D engine has worked in total, in seconds.
+    fn ask(&self, kind: i32, index: u64) -> Option<[u64; 97]> {
+        let mut s = Statistics { kind, luid: self.a.luid, process: std::ptr::null_mut(), result: [0; 97], index };
+        (unsafe { D3DKMTQueryStatistics(&mut s) } == 0).then_some(s.result)
+    }
+    /// How long the 3D engine has worked in total, in ticks of 100 ns.
     fn busy(&mut self) -> Option<u64> {
-        const ENGINE: i32 = 5;
-        let mut s = Statistics { kind: ENGINE, luid: self.a.luid, process: std::ptr::null_mut(), result: [0; 97], engine: 0 };
-        (unsafe { D3DKMTQueryStatistics(&mut s) } == 0).then_some(s.result[0])
+        self.ask(ENGINE, 0).map(|r| r[0])
+    }
+    /// The card's own memory in use, by all programs together.
+    fn memory(&self) -> Option<f32> {
+        if self.own_memory.is_empty() {
+            return None;
+        }
+        let bytes: u64 = self.own_memory.iter().filter_map(|&i| self.ask(SEGMENT, i)).map(|r| r[2]).sum();
+        Some(bytes as f32 / GB)
+    }
+    fn clock(&self) -> Option<f32> {
+        const ENGINE_PERF: i32 = 61;
+        let hz = unsafe { Self::info::<[u64; 7]>(self.a.handle, ENGINE_PERF) }?[1];
+        (hz > 0).then_some(hz as f32 / 1e6)
     }
     fn read(&mut self, m: &Metrics) -> Option<Unit> {
         let perf = if m.temp || m.power { Some(self.perf()?) } else { None };
@@ -373,6 +442,7 @@ pub fn rated_mw() -> Option<i32> {
 
 pub struct Sensors {
     load: CpuLoad,
+    cores: Cores,
     energy: Option<Energy>,
     temp: Option<CpuTemp>,
     gpu: Option<Gpu>,
@@ -388,23 +458,35 @@ impl Sensors {
             temp.as_ref().err().map_or("yes", |e| e),
             gpu.is_some()
         ));
-        Self { load: CpuLoad::default(), energy, temp: temp.ok(), gpu, ticks: 0 }
+        Self { load: CpuLoad::default(), cores: Cores::default(), energy, temp: temp.ok(), gpu, ticks: 0 }
     }
     /// Only asks for what the current view shows.
-    pub fn read(&mut self, m: &Metrics) -> (Unit, Unit) {
-        let cpu = Unit {
-            temp: self.temp.as_ref().filter(|_| m.temp).and_then(|t| t.read()),
-            load: if m.load { self.load.read() } else { None },
-            power: self.energy.as_mut().filter(|_| m.power).and_then(|e| e.read()),
+    pub fn read(&mut self, m: &Metrics) -> Readings {
+        let mut r = Readings {
+            cpu: Unit {
+                temp: self.temp.as_ref().filter(|_| m.temp).and_then(|t| t.read()),
+                load: if m.load { self.load.read() } else { None },
+                power: self.energy.as_mut().filter(|_| m.power).and_then(|e| e.read()),
+            },
+            core: if m.core { self.cores.read() } else { None },
+            ram: if m.ram { memory_in_use() } else { None },
+            time: m.time.then(|| unsafe { GetLocalTime() }).map(|t| (t.wHour as u8, t.wMinute as u8)),
+            ..Default::default()
         };
         self.ticks += 1;
         if self.gpu.is_none() && self.ticks.is_multiple_of(10) {
             self.gpu = Gpu::open(); // the driver was updated or restarted
         }
-        let gpu = self.gpu.as_mut().map(|g| g.read(m));
-        if gpu == Some(None) {
-            self.gpu = None;
+        if let Some(g) = &mut self.gpu {
+            match g.read(m) {
+                Some(u) => {
+                    r.gpu = u;
+                    r.vram = if m.vram { g.memory() } else { None };
+                    r.clock = if m.clock { g.clock() } else { None };
+                }
+                None => self.gpu = None,
+            }
         }
-        (cpu, gpu.flatten().unwrap_or_default())
+        r
     }
 }

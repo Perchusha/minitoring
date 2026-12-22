@@ -20,6 +20,17 @@ Windows will probably say that it doesn't know the publisher, because the instal
 gh attestation verify Minimon-Setup-<version>.exe --repo Perchusha/minimon
 ```
 
+## What it shows
+
+Each view has its own list, and you choose what is on it.
+
+| | |
+|---|---|
+| **Processor** | Temperature, load, load of the busiest core, power |
+| **Graphics card** | Temperature, load, power, clock, video memory in use |
+| **Frames** | FPS, 0.1% low, 1% low, frame time, frame time graph |
+| **Other** | System memory in use, time of day |
+
 ## Using it
 
 | Key | What it does |
@@ -43,6 +54,7 @@ Measured on a Ryzen 7 9800X3D and an RTX 5080 at 2560 × 1440.
 | Hidden | 12 MB | 0% |
 | Minimal or Detailed | 12 MB | up to 0.01% |
 | Graph | 20 MB | up to 0.02% |
+| Every reading at once | 20 MB | up to 0.04% |
 
 With the graph on and the graphics card fully loaded, a test program ran at 377 FPS instead of 379.
 
@@ -55,7 +67,7 @@ It stays this small because the sensors are read once a second, the picture is r
 | FPS and frame times | Windows' own frame events | DirectX 9 to 12, OpenGL, Vulkan |
 | Processor temperature | The [PawnIO](https://pawnio.eu) driver | AMD Ryzen, Intel |
 | Processor power | Windows' energy meter | Processors that Windows has a meter for |
-| Graphics card temperature and load | Windows, as in Task Manager | Any card |
+| Graphics card temperature, load, clock and memory | Windows, as in Task Manager | Any card |
 | Graphics card power | Windows and the card's driver | NVIDIA, AMD |
 
 Nothing is loaded into the game. Minimon needs administrator rights to see frame events; the installer sets it up so that Windows asks only once.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 - unreleased
+
+Six more readings, all off until you tick them:
+
+- **Busiest CPU core.** A game often waits for one core while the average load looks low.
+- **GPU clock**, to see whether the card slows itself down.
+- **Video memory** in use. When it runs out, games start to stutter.
+- **System memory** in use.
+- **Frame time** as a number.
+- **Time of day**, for full-screen games that hide the clock.
+
 ## 0.1.3 - 2026-12-22
 
 - The settings show the readings of the chosen view right under it, with a **Reset** button that brings back the defaults.

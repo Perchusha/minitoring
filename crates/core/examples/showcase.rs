@@ -28,7 +28,7 @@ fn main() {
     let path = std::env::args().nth(1).expect("where to write the PNG");
     let mut out: Vec<[f32; 3]> = (0..W * H).map(|i| scene((i % W) as f32, (i / W) as f32)).collect();
     let unit = |t, l, p| Unit { temp: Some(t), load: Some(l), power: Some(p) };
-    let r = Readings { cpu: unit(56.0, 33.0, 67.0), gpu: unit(63.0, 98.0, 324.0), fps: Some(196), low01: Some(121), low1: None };
+    let r = Readings { cpu: unit(56.0, 33.0, 67.0), gpu: unit(63.0, 98.0, 324.0), fps: Some(196), low01: Some(121), ..Default::default() };
     for (view, place, x0, y0) in [
         (View::Minimal, Place::Left, 48, 48),
         (View::Detailed, Place::Center, 48, 132),

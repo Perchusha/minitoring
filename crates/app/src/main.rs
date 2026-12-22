@@ -337,10 +337,10 @@ impl App {
         if !self.cfg.on_desktop && !self.in_game() {
             return self.show(false);
         }
-        let (cpu, gpu) = self.sensors.as_mut().map(|s| s.read(&m)).unwrap_or_default();
-        let mut r = Readings { cpu, gpu, ..Default::default() };
+        let mut r = self.sensors.as_mut().map(|s| s.read(&m)).unwrap_or_default();
         if playing {
             r.fps = self.stats.fps(self.last_frame);
+            r.frame_time = r.fps.map(|f| 1000.0 / f as f32);
             r.low01 = m.low01.then(|| self.stats.low(0.001)).flatten();
             r.low1 = m.low1.then(|| self.stats.low(0.01)).flatten();
         }

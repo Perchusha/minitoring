@@ -7,6 +7,7 @@ const CPU: Rgb = [0x7B, 0xA0, 0xF8];
 const GPU: Rgb = [0x62, 0xAF, 0xCB];
 pub const MINT: Rgb = [0x8F, 0xF0, 0xD4];
 const WHITE: Rgb = [0xFF; 3];
+const VIOLET: Rgb = [0xC8, 0xA6, 0xF2];
 const GREY: Rgb = [0x8E, 0x9A, 0xA3];
 
 static FONT: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
@@ -25,6 +26,17 @@ pub struct Readings {
     pub fps: Option<u32>,
     pub low01: Option<u32>,
     pub low1: Option<u32>,
+    /// Load of the busiest processor core, percent.
+    pub core: Option<f32>,
+    /// Clock of the graphics card, MHz.
+    pub clock: Option<f32>,
+    /// Memory in use, GB.
+    pub vram: Option<f32>,
+    pub ram: Option<f32>,
+    /// Average frame time, ms.
+    pub frame_time: Option<f32>,
+    /// Hours and minutes.
+    pub time: Option<(u8, u8)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -36,16 +48,18 @@ struct Cell {
 }
 #[derive(Clone, PartialEq, Debug)]
 struct Row {
-    label: &'static str,
+    label: String,
     rgb: Rgb,
     cells: Vec<Cell>,
+    /// In the card: a name on the left and one value at the right edge, outside the columns.
+    wide: bool,
 }
 
 /// How many digits each value gets a place for in the one-line views. A place grows at once and shrinks
 /// only after the value has stayed shorter for a while: the gaps stay equal, and a load that flickers
 /// between 99% and 100% doesn't push everything after it back and forth.
 #[derive(Clone, Debug)]
-pub struct Room([Slot; 9]);
+pub struct Room([Slot; 14]);
 #[derive(Clone, Copy, Debug)]
 struct Slot {
     digits: usize,
@@ -56,19 +70,28 @@ struct Slot {
 }
 impl Default for Room {
     fn default() -> Self {
-        Self([Slot { digits: Self::MIN, used: 0.0, since: 0 }; 9])
+        Self(Self::MIN.map(|digits| Slot { digits, used: 0.0, since: 0 }))
     }
 }
 impl Room {
-    const MIN: usize = 2;
+    /// CPU and GPU temperature, load and power; FPS and the two lows; then the places named below.
+    const MIN: [usize; 14] = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 1, 1, 1];
+    const CORE: usize = 9;
+    const CLOCK: usize = 10;
+    const VRAM: usize = 11;
+    const RAM: usize = 12;
+    const FRAME_TIME: usize = 13;
     const HOLD_S: f64 = 30.0;
     /// Call it with every new set of readings; `now` in seconds.
     pub fn update(&mut self, r: &Readings, now: f64) {
         let whole = |v: Option<f32>| v.map(|v| v.round() as u32);
         let units = [&r.cpu, &r.gpu].map(|u| [whole(u.temp), whole(u.load), whole(u.power)]);
-        let values = units.into_iter().flatten().chain([r.fps, r.low01, r.low1]);
-        for (s, v) in self.0.iter_mut().zip(values) {
-            let digits = v.map_or(0, |v| v.to_string().len()).max(Self::MIN);
+        // these are shown with one decimal: 9.96 becomes 10.0 and takes two digits
+        let tenths = |v: Option<f32>| v.map(|v| ((v * 10.0).round() / 10.0) as u32);
+        let more = [whole(r.core), whole(r.clock), tenths(r.vram), tenths(r.ram), tenths(r.frame_time)];
+        let values = units.into_iter().flatten().chain([r.fps, r.low01, r.low1]).chain(more);
+        for ((s, v), min) in self.0.iter_mut().zip(values).zip(Self::MIN) {
+            let digits = v.map_or(0, |v| v.to_string().len()).max(min);
             if digits >= s.digits {
                 *s = Slot { digits, used: now, since: 0 };
                 continue;
@@ -113,52 +136,97 @@ fn cell(text: String, rgb: Rgb, room: impl Into<String>) -> Cell {
 }
 
 fn rows(m: &Metrics, r: &Readings, card: bool, room: &Room) -> Vec<Row> {
-    let mut out = Vec::new();
+    let mut out: Vec<Row> = Vec::new();
+    let row = |label: &str, rgb: Rgb, cells: Vec<Cell>| Row { label: label.into(), rgb, cells, wide: false };
+    let wide = |label: &str, rgb: Rgb, c: Cell| Row { label: label.into(), rgb, cells: vec![c], wide: true };
     // the columns of the card always have a place for the longest value
     let place = |i: usize, unit: &str, longest: &str| if card { longest.to_string() } else { room.of(i, unit) };
     let shown = |on: bool, f: fn(&Unit) -> Option<f32>| on && (f(&r.cpu).is_some() || f(&r.gpu).is_some());
     let (temp, load, power) = (shown(m.temp, |u| u.temp), shown(m.load, |u| u.load), shown(m.power, |u| u.power));
     let val = |v: Option<f32>, unit: &str| v.map_or("–".to_string(), |v| format!("{}{unit}", v.round() as i32));
+    let one = |v: f32, unit: &str| format!("{v:.1}{unit}");
+
     for (label, rgb, u, at) in [("CPU", CPU, &r.cpu, 0), ("GPU", GPU, &r.gpu, 3)] {
-        if *u == Unit::default() {
-            continue; // no sensors for it at all
-        }
-        let mut cells = Vec::new();
-        if temp {
-            cells.push(cell(val(u.temp, "°"), WHITE, place(at, "°", "88°")));
-        }
-        if load {
-            cells.push(cell(val(u.load, "%"), GREY, place(at + 1, "%", "100%")));
-        }
-        if power {
-            cells.push(cell(val(u.power, " W"), GREY, place(at + 2, " W", "888 W")));
-        }
-        if !cells.is_empty() {
-            out.push(Row { label, rgb, cells });
-        }
-    }
-    let num = |v: Option<u32>| v.map_or("–".to_string(), |v| v.to_string());
-    let lows: Vec<_> = [(m.low01, "0.1%", r.low01, 7), (m.low1, "1%", r.low1, 8)].into_iter().filter(|l| l.0).collect();
-    if m.fps || !lows.is_empty() {
-        let mut first = Vec::new();
-        if m.fps {
-            first.push(cell(num(r.fps), WHITE, place(6, "", "888")));
-        } else if card {
-            first.push(cell(String::new(), WHITE, ""));
-        }
-        let mut extra = Vec::new();
-        for (i, (_, name, v, at)) in lows.into_iter().enumerate() {
-            let pair = [cell(name.into(), MINT, ""), cell(num(v), WHITE, place(at, "", "888"))];
-            if card && i > 0 {
-                let mut cells = vec![cell(String::new(), WHITE, "")];
-                cells.extend(pair);
-                extra.push(Row { label: "", rgb: MINT, cells });
-            } else {
-                first.extend(pair);
+        // what only this one has: a word before the value for the line, and a name for the card
+        let mut own: Vec<(Option<&str>, &str, Cell)> = Vec::new();
+        if at == 0 {
+            if let Some(v) = r.core.filter(|_| m.core) {
+                own.push((Some("core"), "Core", cell(val(Some(v), "%"), GREY, room.of(Room::CORE, "%"))));
+            }
+        } else {
+            if let Some(v) = r.clock.filter(|_| m.clock) {
+                own.push((None, "Clock", cell(val(Some(v), " MHz"), GREY, room.of(Room::CLOCK, " MHz"))));
+            }
+            if let Some(v) = r.vram.filter(|_| m.vram) {
+                own.push((None, "VRAM", cell(one(v, " GB"), GREY, room.of(Room::VRAM, ".8 GB"))));
             }
         }
-        out.push(Row { label: "FPS", rgb: MINT, cells: first });
-        out.extend(extra);
+        let mut cells = Vec::new();
+        if *u != Unit::default() {
+            if temp {
+                cells.push(cell(val(u.temp, "°"), WHITE, place(at, "°", "88°")));
+            }
+            if load {
+                cells.push(cell(val(u.load, "%"), GREY, place(at + 1, "%", "100%")));
+            }
+            if power {
+                cells.push(cell(val(u.power, " W"), GREY, place(at + 2, " W", "888 W")));
+            }
+        }
+        if card {
+            if !cells.is_empty() {
+                out.push(row(label, rgb, cells));
+            }
+            out.extend(own.into_iter().map(|(_, name, c)| wide(name, rgb, c)));
+        } else {
+            for (word, _, c) in own {
+                cells.extend(word.map(|w| cell(w.into(), rgb, "")));
+                cells.push(c);
+            }
+            if !cells.is_empty() {
+                out.push(row(label, rgb, cells));
+            }
+        }
+    }
+    if let Some(v) = r.ram.filter(|_| m.ram) {
+        out.push(wide("RAM", VIOLET, cell(one(v, " GB"), GREY, room.of(Room::RAM, ".8 GB"))));
+    }
+
+    let num = |v: Option<u32>| v.map_or("–".to_string(), |v| v.to_string());
+    let frame_time = m.frame_time.then(|| {
+        let text = r.frame_time.map_or("–".to_string(), |v| one(v, " ms"));
+        cell(text, GREY, room.of(Room::FRAME_TIME, ".8 ms"))
+    });
+    let lows: Vec<_> = [(m.low01, "0.1%", r.low01, 7), (m.low1, "1%", r.low1, 8)].into_iter().filter(|l| l.0).collect();
+    let mut first = Vec::new();
+    if m.fps {
+        first.push(cell(num(r.fps), WHITE, place(6, "", "888")));
+    } else if card && !lows.is_empty() {
+        first.push(cell(String::new(), WHITE, ""));
+    }
+    let mut extra = Vec::new();
+    if card {
+        extra.extend(frame_time.map(|c| wide("Frame", MINT, c)));
+    } else {
+        first.extend(frame_time);
+    }
+    for (i, (_, name, v, at)) in lows.into_iter().enumerate() {
+        let pair = [cell(name.into(), MINT, ""), cell(num(v), WHITE, place(at, "", "888"))];
+        if card && i > 0 {
+            let mut cells = vec![cell(String::new(), WHITE, "")];
+            cells.extend(pair);
+            extra.insert(0, row("", MINT, cells));
+        } else {
+            first.extend(pair);
+        }
+    }
+    if !first.is_empty() {
+        out.push(row("FPS", MINT, first));
+    }
+    out.extend(extra);
+    if let Some((h, min)) = r.time.filter(|_| m.time) {
+        let time = format!("{h}:{min:02}");
+        out.push(if card { wide("Time", GREY, cell(time, WHITE, "")) } else { row(&time, WHITE, Vec::new()) });
     }
     out
 }
@@ -202,8 +270,8 @@ impl Scene {
         let mut x = Self::PAD * em;
         for (n, r) in self.rows.iter().enumerate() {
             x += if n > 0 { between } else { 0.0 };
-            out.push((x, r.label, r.rgb));
-            x += t.width(r.label);
+            out.push((x, r.label.as_str(), r.rgb));
+            x += t.width(&r.label);
             for c in &r.cells {
                 x += inside + Self::cell_width(t, c);
                 out.push((x - t.width(&c.text), &c.text, c.rgb));
@@ -243,11 +311,13 @@ impl Scene {
         let (line_h, row_gap) = (1.4 * em, 0.18 * em);
         let label_w = 2.3 * em;
         // every column is as wide as its widest cell, so the numbers line up
-        let columns = self.rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
-        let col_w: Vec<f32> = (0..columns)
-            .map(|i| self.rows.iter().filter_map(|r| r.cells.get(i)).map(|c| Self::cell_width(t, c)).fold(0.0, f32::max))
-            .collect();
-        let text_w = label_w + col_w.iter().map(|w| w + gap).sum::<f32>();
+        let table = || self.rows.iter().filter(|r| !r.wide);
+        let columns = table().map(|r| r.cells.len()).max().unwrap_or(0);
+        let col_w: Vec<f32> =
+            (0..columns).map(|i| table().filter_map(|r| r.cells.get(i)).map(|c| Self::cell_width(t, c)).fold(0.0, f32::max)).collect();
+        let table_w = label_w + col_w.iter().map(|w| w + gap).sum::<f32>();
+        let wide_w = |r: &Row| t.width(&r.label) + 2.0 * gap + Self::cell_width(t, &r.cells[0]);
+        let text_w = self.rows.iter().filter(|r| r.wide).map(wide_w).fold(table_w, f32::max);
         let inner_w = if self.graph { text_w.max(11.0 * em) } else { text_w };
         let n = self.rows.len() as f32;
         let rows_h = n * line_h + (n - 1.0).max(0.0) * row_gap;
@@ -257,7 +327,13 @@ impl Scene {
         let mut y = pad_top;
         for r in &self.rows {
             let base = self.baseline(t, y, line_h);
-            t.draw(&mut cv, pad_x, base, r.label, r.rgb);
+            t.draw(&mut cv, pad_x, base, &r.label, r.rgb);
+            y += line_h + row_gap;
+            if r.wide {
+                let c = &r.cells[0];
+                t.draw(&mut cv, pad_x + text_w - t.width(&c.text), base, &c.text, c.rgb);
+                continue;
+            }
             let mut x = pad_x + label_w;
             for (i, (c, w)) in r.cells.iter().zip(&col_w).enumerate() {
                 x += gap;
@@ -265,7 +341,6 @@ impl Scene {
                 t.draw(&mut cv, x + spare, base, &c.text, c.rgb);
                 x += w;
             }
-            y += line_h + row_gap;
         }
         let graph = self.graph.then(|| Rect {
             x: pad_x.round() as i32,
@@ -287,7 +362,54 @@ mod tests {
             fps: Some(196),
             low01: Some(121),
             low1: Some(150),
+            core: Some(97.0),
+            clock: Some(2850.0),
+            vram: Some(9.23),
+            ram: Some(18.4),
+            frame_time: Some(5.1),
+            time: Some((21, 5)),
         }
+    }
+    const EVERYTHING: Metrics = Metrics {
+        temp: true,
+        load: true,
+        power: true,
+        core: true,
+        clock: true,
+        vram: true,
+        ram: true,
+        fps: true,
+        low01: true,
+        low1: true,
+        graph: true,
+        frame_time: true,
+        time: true,
+    };
+    #[test]
+    fn everything_at_once() {
+        let line = rows(&EVERYTHING, &full(), false, &Room::default());
+        assert_eq!(
+            texts(&line),
+            ["CPU 56° 33% 67 W core 97%", "GPU 48° 65% 73 W 2850 MHz 9.2 GB", "RAM 18.4 GB", "FPS 196 5.1 ms 0.1% 121 1% 150", "21:05 "]
+        );
+        let card = rows(&EVERYTHING, &full(), true, &Room::default());
+        assert_eq!(
+            texts(&card),
+            [
+                "CPU 56° 33% 67 W",
+                "Core 97%",
+                "GPU 48° 65% 73 W",
+                "Clock 2850 MHz",
+                "VRAM 9.2 GB",
+                "RAM 18.4 GB",
+                "FPS 196 0.1% 121",
+                "  1% 150",
+                "Frame 5.1 ms",
+                "Time 21:05"
+            ]
+        );
+        // a computer that can't tell any of it
+        assert_eq!(texts(&rows(&EVERYTHING, &Readings::default(), false, &Room::default())), ["FPS – – 0.1% – 1% –"]);
     }
     fn texts(rows: &[Row]) -> Vec<String> {
         rows.iter().map(|r| format!("{} {}", r.label, r.cells.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" "))).collect()
@@ -340,15 +462,14 @@ mod tests {
             let mut cfg = Config { view, place: Place::Center, ..Config::default() };
             for all in [false, true] {
                 if all {
-                    *cfg.metrics_mut(view) =
-                        Metrics { temp: true, load: true, power: true, fps: true, low01: true, low1: true, graph: true };
+                    *cfg.metrics_mut(view) = EVERYTHING;
                 }
                 let s = Scene::new(&cfg, &r, &room(&r), 1.0);
                 let t = Text::new(&font, s.px);
                 let (texts, _) = s.line_up(&t);
                 for w in texts.windows(2) {
                     let gap = w[1].0 - w[0].0 - t.width(w[0].1);
-                    let want = if matches!(w[1].1, "GPU" | "FPS") { Scene::BETWEEN } else { Scene::INSIDE } * s.px;
+                    let want = if matches!(w[1].1, "GPU" | "RAM" | "FPS" | "21:05") { Scene::BETWEEN } else { Scene::INSIDE } * s.px;
                     assert!((gap - want).abs() < 0.01, "{view:?}: {} to {}: {gap} instead of {want}", w[0].1, w[1].1);
                 }
             }
@@ -375,9 +496,15 @@ mod tests {
     #[test]
     fn card_never_changes_its_size() {
         let unit = |t, l, p| Unit { temp: Some(t), load: Some(l), power: Some(p) };
-        let small = Readings { cpu: unit(35.0, 0.0, 9.0), gpu: unit(40.0, 3.0, 18.0), fps: Some(9), low01: Some(7), low1: None };
-        let big =
-            Readings { cpu: unit(95.0, 100.0, 162.0), gpu: unit(88.0, 100.0, 360.0), fps: Some(999), low01: Some(870), low1: Some(900) };
+        let small = Readings { cpu: unit(35.0, 0.0, 9.0), gpu: unit(40.0, 3.0, 18.0), fps: Some(9), low01: Some(7), ..Default::default() };
+        let big = Readings {
+            cpu: unit(95.0, 100.0, 162.0),
+            gpu: unit(88.0, 100.0, 360.0),
+            fps: Some(999),
+            low01: Some(870),
+            low1: Some(900),
+            ..Default::default()
+        };
         for view in [View::Detailed, View::Graph] {
             let mut cfg = Config { view, place: Place::Right, ..Config::default() };
             cfg.metrics_mut(view).low1 = true;
@@ -391,7 +518,7 @@ mod tests {
     #[test]
     fn nothing_selected_does_not_crash() {
         let mut cfg = Config { view: View::Graph, ..Config::default() };
-        cfg.views.graph = Metrics { temp: false, load: false, power: false, fps: false, low01: false, low1: false, graph: false };
+        cfg.views.graph = Metrics::NOTHING;
         Scene::new(&cfg, &full(), &Room::default(), 1.0).draw();
         cfg.views.graph.graph = true;
         assert!(Scene::new(&cfg, &full(), &Room::default(), 1.0).draw().graph.is_some());

@@ -209,14 +209,22 @@ impl Window {
     /// What the chosen view shows. Only that view: the overlay on the screen changes along with it.
     fn readings(&mut self, ui: &mut Ui) -> bool {
         type Field = fn(&mut Metrics) -> &mut bool;
-        let rows: [(&str, Field); 7] = [
+        let hardware: [(&str, Field); 7] = [
             ("Temperature", |m| &mut m.temp),
             ("Load", |m| &mut m.load),
-            ("Power, W", |m| &mut m.power),
+            ("Power", |m| &mut m.power),
+            ("Busiest CPU core", |m| &mut m.core),
+            ("GPU clock", |m| &mut m.clock),
+            ("Video memory", |m| &mut m.vram),
+            ("System memory", |m| &mut m.ram),
+        ];
+        let frames: [(&str, Field); 6] = [
             ("FPS", |m| &mut m.fps),
             ("0.1% low", |m| &mut m.low01),
             ("1% low", |m| &mut m.low1),
+            ("Frame time", |m| &mut m.frame_time),
             ("Frame time graph", |m| &mut m.graph),
+            ("Time of day", |m| &mut m.time),
         ];
         let view = self.cfg.view;
         let default = *Config::default().metrics_mut(view);
@@ -233,9 +241,14 @@ impl Window {
                     }
                 });
             });
-            for (name, field) in rows {
-                changed |= check_row(ui, name, field(self.cfg.metrics_mut(view)));
-            }
+            ui.spacing_mut().item_spacing.x = 28.0;
+            ui.columns(2, |ui| {
+                for (ui, rows) in ui.iter_mut().zip([&hardware[..], &frames[..]]) {
+                    for (name, field) in rows {
+                        changed |= check_row(ui, name, field(self.cfg.metrics_mut(view)));
+                    }
+                }
+            });
         });
         changed
     }
@@ -486,7 +499,7 @@ mod tests {
     fn readings_belong_to_the_chosen_view() {
         let mut p = Page::new("views", Config::default());
         assert!(p.has("Minimal shows") && !p.has("Graph shows"));
-        p.click("Power, W");
+        p.click("Power");
         assert!(p.w.cfg.views.minimal.power, "ticked for the chosen view");
         p.click("Graph");
         assert_eq!(p.w.cfg.view, View::Graph);

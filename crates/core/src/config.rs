@@ -47,19 +47,43 @@ pub struct Metrics {
     pub temp: bool,
     pub load: bool,
     pub power: bool,
+    /// Load of the busiest processor core.
+    pub core: bool,
+    /// Clock of the graphics card.
+    pub clock: bool,
+    pub vram: bool,
+    pub ram: bool,
     pub fps: bool,
     pub low01: bool,
     pub low1: bool,
     pub graph: bool,
+    pub frame_time: bool,
+    /// Time of day.
+    pub time: bool,
 }
 impl Default for Metrics {
     fn default() -> Self {
-        Self { temp: true, load: true, power: false, fps: true, low01: false, low1: false, graph: false }
+        Self { temp: true, load: true, fps: true, ..Self::NOTHING }
     }
 }
 impl Metrics {
+    pub const NOTHING: Self = Self {
+        temp: false,
+        load: false,
+        power: false,
+        core: false,
+        clock: false,
+        vram: false,
+        ram: false,
+        fps: false,
+        low01: false,
+        low1: false,
+        graph: false,
+        frame_time: false,
+        time: false,
+    };
     pub fn needs_frames(&self) -> bool {
-        self.fps || self.low01 || self.low1 || self.graph
+        self.fps || self.low01 || self.low1 || self.graph || self.frame_time
     }
 }
 
