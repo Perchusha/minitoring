@@ -4,8 +4,8 @@ mod system;
 mod widgets;
 
 use eframe::egui::*;
-use minimon_core::{config::*, games, hotkey::Hotkey, ipc};
-use minimon_win::Kind;
+use minitoring_core::{config::*, games, hotkey::Hotkey, ipc};
+use minitoring_win::Kind;
 use std::{
     path::PathBuf,
     time::{Duration, Instant, SystemTime},
@@ -305,14 +305,14 @@ impl Window {
     }
     /// Open programs and the ones the person has already decided about.
     fn refresh_programs(&mut self) {
-        let mut paths = minimon_win::open_programs();
+        let mut paths = minitoring_win::open_programs();
         for r in &self.cfg.apps {
             if !paths.iter().any(|p| games::same_path(p, &r.path)) {
                 paths.push(r.path.clone());
             }
         }
         self.programs =
-            paths.into_iter().map(|path| Program { game: minimon_win::classify(&path, &self.cfg.apps) == Kind::Game, path }).collect();
+            paths.into_iter().map(|path| Program { game: minitoring_win::classify(&path, &self.cfg.apps) == Kind::Game, path }).collect();
         self.programs.sort_by_key(|p| !p.game);
         self.programs_at = Some(Instant::now());
     }
@@ -320,7 +320,7 @@ impl Window {
         if self.programs_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
             self.refresh_programs();
         }
-        ui.label(RichText::new("In a game the overlay stays inside its window and counts FPS. Games are recognised automatically. If Minimon got one wrong, switch it here: start the program and it will appear in the list.").font(font(14.0)).color(MUTED));
+        ui.label(RichText::new("In a game the overlay stays inside its window and counts FPS. Games are recognised automatically. If Minitoring got one wrong, switch it here: start the program and it will appear in the list.").font(font(14.0)).color(MUTED));
         ui.add_space(10.0);
         let mut changed = false;
         if self.programs.is_empty() {
@@ -351,7 +351,7 @@ impl Window {
     }
 
     fn first_run(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Minimon is ready").font(bold(20.0)).color(TEXT));
+        ui.label(RichText::new("Minitoring is ready").font(bold(20.0)).color(TEXT));
         ui.label(
             RichText::new("Choose how the overlay looks. You can change all of this later: click the icon next to the clock.")
                 .font(font(14.0))
@@ -426,12 +426,12 @@ fn full_height() -> f32 {
 fn main() -> eframe::Result {
     system::safe_dll_search();
     // with settings of its own (see CONTRIBUTING.md) it is a test copy that may run beside the real one
-    if std::env::var_os("MINIMON_DIR").is_none() && system::focus_existing() {
+    if std::env::var_os("MINITORING_DIR").is_none() && system::focus_existing() {
         return Ok(());
     }
     let welcome = !Config::load(&system::config_path()).welcomed;
     let size = vec2(WIDTH, if welcome { 410.0 } else { full_height() });
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/minimon-64.png")).unwrap_or_default();
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/minitoring-64.png")).unwrap_or_default();
     let viewport = ViewportBuilder::default()
         .with_icon(icon)
         .with_title(ipc::SETTINGS_TITLE)
@@ -439,7 +439,7 @@ fn main() -> eframe::Result {
         .with_resizable(false)
         .with_maximize_button(false);
     let options = eframe::NativeOptions { viewport, centered: true, persist_window: false, ..Default::default() };
-    eframe::run_native("minimon-settings", options, Box::new(|cc| Ok(Box::new(Window::new(cc)))))
+    eframe::run_native("minitoring-settings", options, Box::new(|cc| Ok(Box::new(Window::new(cc)))))
 }
 
 #[cfg(test)]
@@ -454,7 +454,7 @@ mod tests {
     }
     impl Page {
         fn new(name: &str, cfg: Config) -> Self {
-            let dir = std::env::temp_dir().join(format!("minimon-page-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("minitoring-page-{name}-{}", std::process::id()));
             let ctx = Context::default();
             set_fonts(&ctx);
             let mut p = Self { ctx, w: Window::with(cfg, dir.join("config.toml"), Tab::Overlay), dir };

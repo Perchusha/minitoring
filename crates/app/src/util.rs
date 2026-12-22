@@ -20,16 +20,27 @@ pub fn now() -> f64 {
     t as f64 / qpc_freq()
 }
 pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("MINIMON_DIR").map(PathBuf::from);
-    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(minimon_core::ipc::APP_DIR))
+    let base = std::env::var_os("MINITORING_DIR").map(PathBuf::from);
+    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(minitoring_core::ipc::APP_DIR))
+}
+/// Until 0.2.0 the program was called Minimon: its settings move over, once.
+pub fn adopt_old_settings() {
+    if std::env::var_os("MINITORING_DIR").is_some() {
+        return;
+    }
+    let new = data_dir();
+    let old = new.with_file_name("Minimon");
+    if !new.exists() && old.join(minitoring_core::ipc::CONFIG_FILE).exists() {
+        let _ = fs::rename(old, new);
+    }
 }
 pub fn config_path() -> PathBuf {
-    data_dir().join(minimon_core::ipc::CONFIG_FILE)
+    data_dir().join(minitoring_core::ipc::CONFIG_FILE)
 }
 /// Starts a new log on every run: it only ever holds the start-up facts and errors.
 pub fn log_start() {
     let _ = fs::create_dir_all(data_dir());
-    let _ = fs::write(data_dir().join("log.txt"), format!("Minimon {}\n", env!("CARGO_PKG_VERSION")));
+    let _ = fs::write(data_dir().join("log.txt"), format!("Minitoring {}\n", env!("CARGO_PKG_VERSION")));
 }
 pub fn log(s: &str) {
     if let Ok(mut f) = fs::OpenOptions::new().append(true).open(data_dir().join("log.txt")) {

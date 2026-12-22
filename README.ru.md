@@ -1,19 +1,19 @@
-# Minimon
+# Minitoring
 
-Маленький оверлей для игр на Windows: FPS, 0.1% FPS, время кадра, температура, загрузка и потребление. Живёт в трее и занимает около 12 МБ памяти.
+**Мониторинг FPS и железа для игр.** Mini + monitoring: маленький оверлей для Windows с FPS, 0.1% FPS, временем кадра, температурой, загрузкой и потреблением. Живёт в трее и занимает около 12 МБ памяти.
 
 [English version](README.md)
 
-![Три вида Minimon: строка, карточка и карточка с графиком времени кадра](docs/overlay.png)
+![Три вида Minitoring: строка, карточка и карточка с графиком времени кадра](docs/overlay.png)
 
 ## Скачать
 
-**[Последняя версия установщика](https://github.com/Perchusha/minimon/releases/latest)** для 64-битной Windows 10 (1809 и новее) и Windows 11.
+**[Последняя версия установщика](https://github.com/Perchusha/minitoring/releases/latest)** для 64-битной Windows 10 (1809 и новее) и Windows 11.
 
 Windows, скорее всего, предупредит о неизвестном издателе: у установщика нет платной подписи. Нажми **Подробнее**, затем **Выполнить в любом случае**. Установщик собирает сам GitHub из кода этого репозитория, и это можно проверить:
 
 ```powershell
-gh attestation verify Minimon-Setup-<version>.exe --repo Perchusha/minimon
+gh attestation verify Minitoring-Setup-<version>.exe --repo Perchusha/minitoring
 ```
 
 ## Что показывает
@@ -66,7 +66,7 @@ gh attestation verify Minimon-Setup-<version>.exe --repo Perchusha/minimon
 
 Внутрь игры ничего не загружается. Права администратора нужны, чтобы видеть события кадров; после установки Windows больше о них не спрашивает.
 
-**Проверено пока на одном компьютере,** с Ryzen и NVIDIA. Подсчёт кадров сверен с тестовыми программами на DirectX 9, DirectX 11 и OpenGL. Vulkan, процессоры Intel и видеокарты AMD поддерживаются, но ещё не испытаны, поэтому [сообщения о проблемах](https://github.com/Perchusha/minimon/issues) очень помогут.
+**Проверено пока на одном компьютере,** с Ryzen и NVIDIA. Подсчёт кадров сверен с тестовыми программами на DirectX 9, DirectX 11 и OpenGL. Vulkan, процессоры Intel и видеокарты AMD поддерживаются, но ещё не испытаны, поэтому [сообщения о проблемах](https://github.com/Perchusha/minitoring/issues) очень помогут.
 
 ## Полезно знать
 
@@ -74,11 +74,11 @@ gh attestation verify Minimon-Setup-<version>.exe --repo Perchusha/minimon
 - Видеокарты AMD до серии RX 7000 сообщают потребление чипа, а не всей карты, поэтому число будет ниже.
 - У видеокарт Intel потребление не показывается.
 - 0.1% FPS появляется после первой тысячи кадров.
-- Без PawnIO работает всё, кроме температуры процессора. При удалении Minimon драйвер остаётся: им могут пользоваться другие программы.
+- Без PawnIO работает всё, кроме температуры процессора. При удалении Minitoring драйвер остаётся: им могут пользоваться другие программы.
 
 ## SteamOS
 
-В SteamOS уже есть свой оверлей, MangoHud. Файл [`steamos/presets.conf`](steamos/presets.conf) делает его похожим на Minimon: скопируй его в `~/.config/MangoHud/`. На настоящем устройстве он ещё не проверен.
+В SteamOS уже есть свой оверлей, MangoHud. Файл [`steamos/presets.conf`](steamos/presets.conf) делает его похожим на Minitoring: скопируй его в `~/.config/MangoHud/`. На настоящем устройстве он ещё не проверен.
 
 ## Участие и лицензия
 

@@ -1,4 +1,4 @@
-Minimon includes the following third-party work.
+Minitoring includes the following third-party work.
 
 Noto Sans: SIL Open Font License 1.1, see NotoSans-OFL.txt
 PawnIO.Modules 0.2.12 (AMDFamily17.bin and IntelMSR.bin, unmodified): GNU LGPL 2.1, see PawnIO.Modules-LGPL-2.1.txt
@@ -200,7 +200,7 @@ epaint 0.38.1 (MIT OR Apache-2.0) https://github.com/emilk/egui/tree/main/crates
 profiling 1.0.18 (MIT OR Apache-2.0) https://github.com/aclysma/profiling
 --------------------------------------------------------------------------------
 The package has no licence file of its own. Copyright (c) its authors; used under the MIT licence,
-whose text is in Minimon-MIT.txt.
+whose text is in Minitoring-MIT.txt.
 
 ================================================================================
 adler2 2.0.1 (0BSD OR MIT OR Apache-2.0) https://github.com/oyvindln/adler2

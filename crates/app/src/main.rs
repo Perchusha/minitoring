@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! Minimon: a small FPS, temperature and load overlay that lives in the tray.
+//! Minitoring: a small FPS, temperature and load overlay that lives in the tray.
 mod amd;
 mod frames;
 mod graph_win;
@@ -10,8 +10,8 @@ mod tray;
 mod util;
 
 use graph_win::GraphWindow;
-use minimon_core::{config::*, games, hotkey::Hotkey, ipc, overlay::*, stats::FrameStats};
-use minimon_win::Kind;
+use minitoring_core::{config::*, games, hotkey::Hotkey, ipc, overlay::*, stats::FrameStats};
+use minitoring_win::Kind;
 use overlay_win::OverlayWindow;
 use std::{cell::RefCell, path::PathBuf, sync::OnceLock};
 use util::*;
@@ -66,9 +66,9 @@ struct App {
     window: HWND,
     kind: Kind,
     path: String,
-    /// The last program the person used, apart from the desktop and Minimon itself.
+    /// The last program the person used, apart from the desktop and Minitoring itself.
     last_app: String,
-    /// Games recognised by how they behave, until Minimon is closed.
+    /// Games recognised by how they behave, until Minitoring is closed.
     learned: Vec<games::Rule>,
     ticks: u32,
     size: (i32, i32),
@@ -182,7 +182,7 @@ impl App {
         }
         if pid != self.pid && pid != 0 && pid != unsafe { GetCurrentProcessId() } {
             self.pid = pid;
-            self.path = minimon_win::process_path(pid);
+            self.path = minitoring_win::process_path(pid);
             self.identify();
             if !games::is_system(&self.path) && !self.path.is_empty() {
                 self.last_app = self.path.clone();
@@ -197,7 +197,7 @@ impl App {
         }
     }
     fn identify(&mut self) {
-        self.kind = minimon_win::classify(&self.path, &self.cfg.apps);
+        self.kind = minitoring_win::classify(&self.path, &self.cfg.apps);
         if self.kind == Kind::Unknown {
             self.kind = games::by_path(&self.path, &self.learned);
         }
@@ -207,7 +207,7 @@ impl App {
         match self.kind {
             Kind::Game => true,
             Kind::App => false,
-            Kind::Unknown => minimon_win::is_fullscreen(self.window),
+            Kind::Unknown => minitoring_win::is_fullscreen(self.window),
         }
     }
     /// Starts or stops listening to frame events. On the desktop nothing is listened to at all.
@@ -396,7 +396,7 @@ impl App {
             tray::Command::View(v) => (self.cfg.view, self.cfg.visible) = (v, true),
             tray::Command::Place(p) => (self.cfg.place, self.cfg.visible) = (p, true),
             tray::Command::ToggleGame => {
-                let game = minimon_win::classify(&self.last_app, &self.cfg.apps) == Kind::Game;
+                let game = minitoring_win::classify(&self.last_app, &self.cfg.apps) == Kind::Game;
                 games::set_rule(&mut self.cfg.apps, &self.last_app, !game);
             }
             tray::Command::Settings => return self.open_settings(),
@@ -416,7 +416,7 @@ impl App {
                 return;
             }
         }
-        let exe = std::env::current_exe().unwrap_or_default().with_file_name("minimon-settings.exe");
+        let exe = std::env::current_exe().unwrap_or_default().with_file_name("minitoring-settings.exe");
         if let Err(e) = std::process::Command::new(&exe).spawn() {
             log(&format!("settings window: {e}"));
         }
@@ -499,8 +499,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_RBUTTONUP => {
                 // the menu runs its own message loop, so the settings are copied and the app is not held
                 let app = |a: &App| {
-                    (!a.last_app.is_empty())
-                        .then(|| (games::file_name(&a.last_app).to_string(), minimon_win::classify(&a.last_app, &a.cfg.apps) == Kind::Game))
+                    (!a.last_app.is_empty()).then(|| {
+                        (games::file_name(&a.last_app).to_string(), minitoring_win::classify(&a.last_app, &a.cfg.apps) == Kind::Game)
+                    })
                 };
                 if let Some((cfg, app)) = with(|a| (a.cfg.clone(), app(a))) {
                     if let Some(c) = tray::menu(h, &cfg, app) {
@@ -591,6 +592,7 @@ fn main() {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
+    adopt_old_settings();
     if has("--install-task") {
         let r = task::install(Config::load(&config_path()).autostart);
         std::process::exit(r.is_err() as i32);
@@ -626,9 +628,21 @@ fn main() {
             lpszClassName: PCWSTR(class.as_ptr()),
             ..Default::default()
         });
-        let main =
-            CreateWindowExW(WINDOW_EX_STYLE(0), PCWSTR(class.as_ptr()), w!("Minimon"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
-                .expect("window");
+        let main = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class.as_ptr()),
+            w!("Minitoring"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(inst),
+            None,
+        )
+        .expect("window");
         // Explorer and the settings window run with fewer rights; let exactly these messages through
         let m = messages();
         for msg in [m.reload, m.quit, m.pause_keys, m.taskbar, RUN, tray::CALLBACK] {

@@ -23,7 +23,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "{description}"
       VALUE "FileVersion", "{version}"
-      VALUE "ProductName", "Minimon"
+      VALUE "ProductName", "Minitoring"
       VALUE "ProductVersion", "{version}"
       VALUE "LegalCopyright", "MIT License"
       VALUE "OriginalFilename", "{exe}"

@@ -1,23 +1,23 @@
-# Minimon
+# Minitoring
 
-[![CI](https://github.com/Perchusha/minimon/actions/workflows/ci.yml/badge.svg)](https://github.com/Perchusha/minimon/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Perchusha/minimon)](https://github.com/Perchusha/minimon/releases/latest)
-[![License: MIT](https://img.shields.io/github/license/Perchusha/minimon)](LICENSE)
+[![CI](https://github.com/Perchusha/minitoring/actions/workflows/ci.yml/badge.svg)](https://github.com/Perchusha/minitoring/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Perchusha/minitoring)](https://github.com/Perchusha/minitoring/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/Perchusha/minitoring)](LICENSE)
 
-A tiny overlay for Windows games: FPS, 0.1% lows, frame times, temperatures, load and power. It lives in the tray and takes about 12 MB of memory.
+**FPS and hardware monitoring for games.** Mini + monitoring: a tiny Windows overlay with FPS, 0.1% lows, frame times, temperatures, load and power. It lives in the tray and takes about 12 MB of memory.
 
 [Русская версия](README.ru.md)
 
-![The three views of Minimon: a one-line pill, a card and a card with a frame time graph](docs/overlay.png)
+![The three views of Minitoring: a one-line pill, a card and a card with a frame time graph](docs/overlay.png)
 
 ## Download
 
-**[Get the latest installer](https://github.com/Perchusha/minimon/releases/latest)** for 64-bit Windows 10 (1809 or newer) or Windows 11.
+**[Get the latest installer](https://github.com/Perchusha/minitoring/releases/latest)** for 64-bit Windows 10 (1809 or newer) or Windows 11.
 
 Windows will probably say that it doesn't know the publisher, because the installer isn't signed. Choose **More info**, then **Run anyway**. The installer is built by GitHub from the code in this repository, and you can check that yourself:
 
 ```powershell
-gh attestation verify Minimon-Setup-<version>.exe --repo Perchusha/minimon
+gh attestation verify Minitoring-Setup-<version>.exe --repo Perchusha/minitoring
 ```
 
 ## What it shows
@@ -43,7 +43,7 @@ Click the tray icon for the settings: which readings each view shows, font size,
 
 ![The settings window](docs/settings.png)
 
-**Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. In a game the overlay stays inside its window and counts FPS. If Minimon got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open.
+**Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. In a game the overlay stays inside its window and counts FPS. If Minitoring got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open.
 
 ## What it costs
 
@@ -70,9 +70,9 @@ It stays this small because the sensors are read once a second, the picture is r
 | Graphics card temperature, load, clock and memory | Windows, as in Task Manager | Any card |
 | Graphics card power | Windows and the card's driver | NVIDIA, AMD |
 
-Nothing is loaded into the game. Minimon needs administrator rights to see frame events; the installer sets it up so that Windows asks only once.
+Nothing is loaded into the game. Minitoring needs administrator rights to see frame events; the installer sets it up so that Windows asks only once.
 
-**Tested so far** on one computer, with a Ryzen processor and an NVIDIA card. The frame count was checked against test programs using DirectX 9, DirectX 11 and OpenGL. Vulkan, Intel processors and AMD cards are supported but haven't been tried yet, so [reports](https://github.com/Perchusha/minimon/issues) are very welcome.
+**Tested so far** on one computer, with a Ryzen processor and an NVIDIA card. The frame count was checked against test programs using DirectX 9, DirectX 11 and OpenGL. Vulkan, Intel processors and AMD cards are supported but haven't been tried yet, so [reports](https://github.com/Perchusha/minitoring/issues) are very welcome.
 
 ## Good to know
 
@@ -80,16 +80,16 @@ Nothing is loaded into the game. Minimon needs administrator rights to see frame
 - AMD cards before the RX 7000 series report the power of the chip, not of the whole card, so the number is lower.
 - Intel graphics cards don't show power.
 - 0.1% lows appear after the first thousand frames.
-- Without PawnIO everything works except the processor temperature. Uninstalling Minimon leaves PawnIO in place, because other programs may use it.
+- Without PawnIO everything works except the processor temperature. Uninstalling Minitoring leaves PawnIO in place, because other programs may use it.
 
 ## SteamOS
 
-SteamOS already has an overlay, MangoHud. [`steamos/presets.conf`](steamos/presets.conf) gives it a look close to Minimon's: copy the file to `~/.config/MangoHud/`. It hasn't been tried on a real device yet.
+SteamOS already has an overlay, MangoHud. [`steamos/presets.conf`](steamos/presets.conf) gives it a look close to Minitoring's: copy the file to `~/.config/MangoHud/`. It hasn't been tried on a real device yet.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build Minimon and where things are. For a vulnerability, see [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build Minitoring and where things are. For a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE). Minimon includes the Noto Sans font (OFL 1.1) and two unmodified modules from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) (LGPL 2.1). The full list is in [THIRD-PARTY.txt](assets/THIRD-PARTY.txt).
+[MIT](LICENSE). Minitoring includes the Noto Sans font (OFL 1.1) and two unmodified modules from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) (LGPL 2.1). The full list is in [THIRD-PARTY.txt](assets/THIRD-PARTY.txt).

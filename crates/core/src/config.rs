@@ -199,7 +199,7 @@ impl Config {
 mod tests {
     use super::*;
     fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("minimon-test-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("minitoring-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }

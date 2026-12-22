@@ -6,5 +6,5 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}.dll");
     }
     println!("cargo:rustc-link-arg-bins=delayimp.lib");
-    embed(&["minimon.ico", "minimon-off.ico"], "Minimon overlay", "minimon.exe");
+    embed(&["minitoring.ico", "minitoring-off.ico"], "Minitoring overlay", "minitoring.exe");
 }

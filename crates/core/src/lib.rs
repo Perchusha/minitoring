@@ -1,4 +1,4 @@
-//! Platform-independent part of Minimon: settings, frame statistics, overlay drawing.
+//! Platform-independent part of Minitoring: settings, frame statistics, overlay drawing.
 pub mod canvas;
 pub mod config;
 pub mod games;

@@ -950,17 +950,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
-name = "minimon"
+name = "minitoring"
 version = "0.2.0"
 dependencies = [
  "embed-resource",
- "minimon-core",
- "minimon-win",
+ "minitoring-core",
+ "minitoring-win",
  "windows",
 ]
 
 [[package]]
-name = "minimon-core"
+name = "minitoring-core"
 version = "0.2.0"
 dependencies = [
  "ab_glyph",
@@ -970,21 +970,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "minimon-settings"
+name = "minitoring-settings"
 version = "0.2.0"
 dependencies = [
  "eframe",
  "embed-resource",
- "minimon-core",
- "minimon-win",
+ "minitoring-core",
+ "minitoring-win",
  "windows",
 ]
 
 [[package]]
-name = "minimon-win"
+name = "minitoring-win"
 version = "0.2.0"
 dependencies = [
- "minimon-core",
+ "minitoring-core",
  "windows",
 ]
 

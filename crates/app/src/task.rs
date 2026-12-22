@@ -9,7 +9,7 @@ use windows::Win32::Security::{Authorization::ConvertSidToStringSidW, *};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken, CREATE_NO_WINDOW};
 use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
-const NAME: &str = "Minimon";
+const NAME: &str = "Minitoring";
 
 fn token<T>(f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
     unsafe {
@@ -55,7 +55,7 @@ pub fn install(autostart: bool) -> Result<(), String> {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Minimon: FPS, temperature and load overlay</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Minitoring: FPS, temperature and load overlay</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>{autostart}</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>5</Priority></Settings>

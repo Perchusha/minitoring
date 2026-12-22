@@ -177,11 +177,11 @@ mod tests {
     fn no_card_is_not_a_problem() {
         assert!(Amd::open(250).is_none());
     }
-    /// Against a stand-in for AMD's library: MINIMON_FAKE_ADL=path cargo test -p minimon -- --ignored
+    /// Against a stand-in for AMD's library: MINITORING_FAKE_ADL=path cargo test -p minitoring -- --ignored
     #[test]
     #[ignore]
     fn stand_in_cards() {
-        let dll = crate::util::wide(&std::env::var("MINIMON_FAKE_ADL").unwrap());
+        let dll = crate::util::wide(&std::env::var("MINITORING_FAKE_ADL").unwrap());
         let get = |bus| Amd::open_from(PCWSTR(dll.as_ptr()), LOAD_WITH_ALTERED_SEARCH_PATH, bus).map(|a| (a.source, a.read().unwrap()));
         assert_eq!(get(3), Some((Source::Board, 304.0)));
         assert_eq!(get(5), Some((Source::Chip, 187.0)));

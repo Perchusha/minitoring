@@ -12,7 +12,7 @@ use windows::Win32::System::Diagnostics::Etw::*;
 const DXGI: GUID = GUID::from_u128(0xCA11C036_0102_4A2D_A6AD_F03CFED5D3C9);
 const D3D9: GUID = GUID::from_u128(0x783ACA0A_790E_4D7F_8451_AA850511C6B9);
 const DXGKRNL: GUID = GUID::from_u128(0x802EC45A_1E99_4B83_9920_87C98277BA9D);
-const NAME: &str = "MinimonFrames";
+const NAME: &str = "MinitoringFrames";
 /// Vulkan and OpenGL frames are only seen by the kernel, without a swap chain to tell them apart.
 pub const KERNEL: u64 = 1;
 

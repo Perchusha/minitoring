@@ -1,5 +1,5 @@
 name: Something is wrong
-description: A number is missing or wrong, the overlay is not where it should be, or Minimon crashes
+description: A number is missing or wrong, the overlay is not where it should be, or Minitoring crashes
 labels: [bug]
 body:
   - type: textarea
@@ -23,13 +23,13 @@ body:
   - type: input
     id: version
     attributes:
-      label: Minimon and Windows version
-      placeholder: Minimon 0.1.2, Windows 11 25H2
+      label: Minitoring and Windows version
+      placeholder: Minitoring 0.1.2, Windows 11 25H2
     validations:
       required: true
   - type: textarea
     id: log
     attributes:
       label: Log
-      description: The contents of %APPDATA%\Minimon\log.txt. It lists which sensors were found and any errors.
+      description: The contents of %APPDATA%\Minitoring\log.txt. It lists which sensors were found and any errors.
       render: text

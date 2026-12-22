@@ -1,5 +1,5 @@
 [package]
-name = "minimon-settings"
+name = "minitoring-settings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,8 +7,8 @@ repository.workspace = true
 build = "build.rs"
 
 [dependencies]
-minimon-core = { path = "../core" }
-minimon-win = { path = "../win" }
+minitoring-core = { path = "../core" }
+minitoring-win = { path = "../win" }
 eframe = { version = "0.38", default-features = false, features = ["glow"] }
 
 [target.'cfg(windows)'.dependencies.windows]

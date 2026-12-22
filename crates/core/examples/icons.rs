@@ -1,5 +1,5 @@
-//! Draws the tray icons. cargo run -p minimon-core --example icons -- assets
-use minimon_core::canvas::{over, Canvas};
+//! Draws the tray icons. cargo run -p minitoring-core --example icons -- assets
+use minitoring_core::canvas::{over, Canvas};
 fn draw(size: usize, line: [u8; 3]) -> Vec<u32> {
     let s = size as f32 / 32.0;
     let mut cv = Canvas::new(size, (20.0 * s).round() as usize);
@@ -28,7 +28,7 @@ fn draw(size: usize, line: [u8; 3]) -> Vec<u32> {
 }
 fn main() {
     let dir = std::env::args().nth(1).unwrap();
-    for (name, line) in [("minimon.ico", [0x8F, 0xF0, 0xD4]), ("minimon-off.ico", [0x8E, 0x9A, 0xA3])] {
+    for (name, line) in [("minitoring.ico", [0x8F, 0xF0, 0xD4]), ("minitoring-off.ico", [0x8E, 0x9A, 0xA3])] {
         let images: Vec<(usize, Vec<u8>)> = [16, 20, 24, 32, 48, 64, 256]
             .into_iter()
             .map(|n| {
@@ -47,8 +47,8 @@ fn main() {
                 (n, buf)
             })
             .collect();
-        if name == "minimon.ico" {
-            std::fs::write(format!("{dir}/minimon-64.png"), &images[5].1).unwrap();
+        if name == "minitoring.ico" {
+            std::fs::write(format!("{dir}/minitoring-64.png"), &images[5].1).unwrap();
         }
         let mut ico = vec![0, 0, 1, 0, images.len() as u8, 0];
         let mut at = 6 + 16 * images.len() as u32;

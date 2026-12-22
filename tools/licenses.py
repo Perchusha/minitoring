@@ -1,4 +1,4 @@
-"""Collects the licence texts of everything Minimon ships into assets/THIRD-PARTY.txt.
+"""Collects the licence texts of everything Minitoring ships into assets/THIRD-PARTY.txt.
 
 Run it after changing dependencies: python tools/licenses.py
 """
@@ -38,7 +38,7 @@ for p in sorted((packages[i] for i in seen - own), key=lambda p: (p["name"], p["
         missing.append(p)
     groups.setdefault(t, []).append(p)
 
-out = ["""Minimon includes the following third-party work.
+out = ["""Minitoring includes the following third-party work.
 
 Noto Sans: SIL Open Font License 1.1, see NotoSans-OFL.txt
 PawnIO.Modules 0.2.12 (AMDFamily17.bin and IntelMSR.bin, unmodified): GNU LGPL 2.1, see PawnIO.Modules-LGPL-2.1.txt
@@ -47,6 +47,6 @@ PawnIO.Modules 0.2.12 (AMDFamily17.bin and IntelMSR.bin, unmodified): GNU LGPL 2
 The Rust libraries below are under the terms that follow their names."""]
 for t, ps in groups.items():
     names = "\n".join(f"{p['name']} {p['version']} ({p['license']}) {p['repository'] or ''}".rstrip() for p in ps)
-    out.append("=" * 80 + "\n" + names + "\n" + "-" * 80 + "\n" + (t or "The package has no licence file of its own. Copyright (c) its authors; used under the MIT licence,\nwhose text is in Minimon-MIT.txt."))
+    out.append("=" * 80 + "\n" + names + "\n" + "-" * 80 + "\n" + (t or "The package has no licence file of its own. Copyright (c) its authors; used under the MIT licence,\nwhose text is in Minitoring-MIT.txt."))
 (root / "assets" / "THIRD-PARTY.txt").write_text("\n\n".join(out) + "\n", encoding="utf-8", newline="\n")
 print(f"{len(seen - own)} libraries, {len(groups)} different texts, {len(missing)} without a file: {', '.join(p['name'] for p in missing)}")

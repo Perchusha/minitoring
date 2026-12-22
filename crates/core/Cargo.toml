@@ -1,5 +1,5 @@
 [package]
-name = "minimon-core"
+name = "minitoring-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,5 +1,5 @@
 //! The few places where the settings window talks to Windows and to the running overlay.
-use minimon_core::{hotkey::*, ipc};
+use minitoring_core::{hotkey::*, ipc};
 use std::path::PathBuf;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
@@ -14,7 +14,7 @@ pub fn safe_dll_search() {
     let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 pub fn config_path() -> PathBuf {
-    let base = std::env::var_os("MINIMON_DIR").map(PathBuf::from);
+    let base = std::env::var_os("MINITORING_DIR").map(PathBuf::from);
     base.unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(ipc::APP_DIR)).join(ipc::CONFIG_FILE)
 }
 fn post(name: &str, wp: usize) {

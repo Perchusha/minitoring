@@ -5,7 +5,7 @@ use crate::{
     overlay_win,
     util::{now, qpc_freq},
 };
-use minimon_core::{graph::Graph, overlay::Rect};
+use minitoring_core::{graph::Graph, overlay::Rect};
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Direct3D::*, Direct3D11::*, DirectComposition::*, Dxgi::Common::*, Dxgi::IDXGIDevice};

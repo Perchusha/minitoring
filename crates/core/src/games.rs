@@ -24,7 +24,7 @@ pub fn same_path(a: &str, b: &str) -> bool {
 }
 pub fn is_system(path: &str) -> bool {
     let p = path.to_lowercase();
-    let own = matches!(file_name(&p), "minimon.exe" | "minimon-settings.exe");
+    let own = matches!(file_name(&p), "minitoring.exe" | "minitoring-settings.exe");
     own || p.get(1..).is_some_and(|p| p.starts_with(":\\windows\\"))
 }
 

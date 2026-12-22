@@ -1,6 +1,6 @@
 //! CPU and GPU readings. Each source is opened once; one that is missing simply gives `None`.
 use crate::util::{log, wide};
-use minimon_core::{
+use minitoring_core::{
     config::Metrics,
     overlay::{Readings, Unit},
 };

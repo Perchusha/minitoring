@@ -1,5 +1,5 @@
 include!("../resources.rs");
 
 fn main() {
-    embed(&["minimon.ico"], "Minimon settings", "minimon-settings.exe");
+    embed(&["minitoring.ico"], "Minitoring settings", "minitoring-settings.exe");
 }

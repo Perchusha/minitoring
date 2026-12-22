@@ -1,5 +1,5 @@
 name: Idea
-description: Something Minimon could do better
+description: Something Minitoring could do better
 labels: [enhancement]
 body:
   - type: textarea

@@ -1,5 +1,5 @@
 //! The overlay window: a picture on top of everything that clicks go through.
-use minimon_core::{canvas::Canvas, config::Place};
+use minitoring_core::{canvas::Canvas, config::Place};
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -7,7 +7,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub const CLASS: PCWSTR = w!("MinimonOverlay");
+pub const CLASS: PCWSTR = w!("MinitoringOverlay");
 
 pub fn register_class() {
     unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {

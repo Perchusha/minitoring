@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports with the log (`%APPDATA%\Minimon\log.txt`) and your hardware are very welcome, most of all from computers with AMD or Intel parts: Minimon has been developed on a single Ryzen and NVIDIA machine.
+Bug reports with the log (`%APPDATA%\Minitoring\log.txt`) and your hardware are very welcome, most of all from computers with AMD or Intel parts: Minitoring has been developed on a single Ryzen and NVIDIA machine.
 
 ## Building
 
@@ -8,17 +8,17 @@ You need Windows 10 or 11, [Rust](https://rustup.rs), the C++ tools of Visual St
 
 ```powershell
 cargo test --workspace                 # tests
-cargo build --release                  # target\release\minimon.exe and minimon-settings.exe
-.\installer\build.ps1                  # everything, and dist\Minimon-Setup-<version>.exe
+cargo build --release                  # target\release\minitoring.exe and minitoring-settings.exe
+.\installer\build.ps1                  # everything, and dist\Minitoring-Setup-<version>.exe
 ```
 
 Try the look without a game or administrator rights. The frames are made up, and there is no CPU temperature:
 
 ```powershell
-target\release\minimon.exe --no-elevate --sim 144
+target\release\minitoring.exe --no-elevate --sim 144
 ```
 
-Close an installed copy first, only one runs at a time. Set `MINIMON_DIR` to keep the test settings away from your own.
+Close an installed copy first, only one runs at a time. Set `MINITORING_DIR` to keep the test settings away from your own.
 
 ## Where things are
 
@@ -34,7 +34,7 @@ Close an installed copy first, only one runs at a time. Set `MINIMON_DIR` to kee
 ## Before a pull request
 
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`
-- Minimon has to stay small. If a change adds memory or processor time, please say how much, measured in a game.
+- Minitoring has to stay small. If a change adds memory or processor time, please say how much, measured in a game.
 - After changing dependencies, run `python tools/licenses.py`.
 
 ## Releasing

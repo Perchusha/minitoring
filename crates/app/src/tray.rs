@@ -1,6 +1,6 @@
 //! The icon next to the clock and its menu.
 use crate::util::wide;
-use minimon_core::config::{Config, Place, View};
+use minitoring_core::config::{Config, Place, View};
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::*;
@@ -41,7 +41,7 @@ pub fn update(hwnd: HWND, on: bool, key: &str) {
             d.hIcon = HICON(h.0);
         }
         let hint = if key.is_empty() { String::new() } else { format!("\n{key}: {}", if on { "hide" } else { "show" }) };
-        copy(&mut d.szTip, &format!("Minimon{hint}"));
+        copy(&mut d.szTip, &format!("Minitoring{hint}"));
         if !Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() {
             let _ = Shell_NotifyIconW(NIM_ADD, &d);
         }

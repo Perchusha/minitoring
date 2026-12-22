@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.2.0 - unreleased
+## 0.2.0 - 2026-12-22
+
+**Minimon is now called Minitoring**, for mini and monitoring: another monitor was already using the old name. The installer replaces Minimon and keeps your settings.
 
 Six more readings, all off until you tick them:
 

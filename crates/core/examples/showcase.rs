@@ -1,6 +1,6 @@
 //! Draws every view over a made-up scene, for the README and for looking at the design without a game.
-//! cargo run -p minimon-core --example showcase -- docs/overlay.png
-use minimon_core::{canvas::over, config::*, graph::Graph, overlay::*};
+//! cargo run -p minitoring-core --example showcase -- docs/overlay.png
+use minitoring_core::{canvas::over, config::*, graph::Graph, overlay::*};
 
 const W: usize = 1600;
 const H: usize = 640;

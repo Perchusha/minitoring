@@ -6,7 +6,7 @@ members = ["crates/core", "crates/win", "crates/app", "crates/settings"]
 version = "0.2.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/Perchusha/minimon"
+repository = "https://github.com/Perchusha/minitoring"
 
 [profile.release]
 opt-level = 3

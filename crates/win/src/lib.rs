@@ -1,6 +1,6 @@
 //! Telling games from other programs. Shared by the overlay and the settings window.
-pub use minimon_core::games::Kind;
-use minimon_core::games::{self, Rule};
+pub use minitoring_core::games::Kind;
+use minitoring_core::games::{self, Rule};
 use std::path::Path;
 use windows::core::{w, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
