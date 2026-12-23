@@ -1,4 +1,6 @@
 //! Telling games from other programs. Shared by the overlay and the settings window.
+pub mod system;
+
 pub use minitoring_core::games::Kind;
 use minitoring_core::games::{self, Rule};
 use std::path::Path;
@@ -87,24 +89,38 @@ pub fn is_fullscreen(h: HWND) -> bool {
     }
 }
 
-/// Programs that have a window open now, by full path.
-pub fn open_programs() -> Vec<String> {
+/// Hidden by Windows itself: on another virtual desktop, or a store app that sleeps.
+pub fn is_cloaked(h: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let _ = unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4) };
+    cloaked != 0
+}
+
+/// Windows a person would call open, minimized ones too, from the top one down.
+pub fn open_windows() -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let out = &mut *(l.0 as *mut Vec<u32>);
-        let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        let out = &mut *(l.0 as *mut Vec<HWND>);
         let tool = GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
-        if IsWindowVisible(h).as_bool() && !tool && cloaked == 0 && GetWindowTextLengthW(h) > 0 {
-            let mut pid = 0;
-            GetWindowThreadProcessId(h, Some(&mut pid));
-            if !out.contains(&pid) {
-                out.push(pid);
-            }
+        if IsWindowVisible(h).as_bool() && !tool && !is_cloaked(h) && GetWindowTextLengthW(h) > 0 {
+            out.push(h);
         }
         true.into()
     }
+    let mut out: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut out as *mut _ as isize)) };
+    out
+}
+
+/// Programs that have a window open now, by full path.
+pub fn open_programs() -> Vec<String> {
     let mut pids: Vec<u32> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut pids as *mut _ as isize)) };
+    for h in open_windows() {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        if !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
     let mut paths: Vec<String> = pids.into_iter().map(process_path).filter(|p| !p.is_empty() && !games::is_system(p)).collect();
     paths.sort_by_key(|p| games::file_name(p).to_lowercase());
     paths.dedup_by(|a, b| games::same_path(a, b));

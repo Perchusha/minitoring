@@ -47,7 +47,7 @@ enum Source {
 }
 
 pub struct Amd {
-    lib: HMODULE,
+    lib: Lib,
     cx: Context,
     card: i32,
     source: Source,
@@ -67,19 +67,15 @@ impl Amd {
     }
     fn open_from(dll: PCWSTR, flags: LOAD_LIBRARY_FLAGS, bus: u32) -> Option<Self> {
         unsafe {
-            let lib = LoadLibraryExW(dll, None, flags).ok()?;
-            let r = Self::connect(lib, bus);
-            if r.is_none() {
-                let _ = FreeLibrary(lib);
-            }
+            let r = Self::connect(Lib(LoadLibraryExW(dll, None, flags).ok()?), bus);
             log(&format!("amd power: {:?}", r.as_ref().map(|a| a.source)));
             r
         }
     }
-    unsafe fn connect(lib: HMODULE, bus: u32) -> Option<Self> {
+    unsafe fn connect(lib: Lib, bus: u32) -> Option<Self> {
         macro_rules! find {
             ($name:literal) => {
-                GetProcAddress(lib, s!($name)).map(|f| std::mem::transmute_copy(&f))
+                GetProcAddress(lib.0, s!($name)).map(|f| std::mem::transmute_copy(&f))
             };
         }
         let create: unsafe extern "C" fn(Alloc, i32, *mut Context) -> i32 = find!("ADL2_Main_Control_Create")?;
@@ -89,14 +85,8 @@ impl Amd {
         if create(alloc, 1, &mut cx) != 0 || cx.is_null() {
             return None;
         }
-        let mut a = Self {
-            lib,
-            cx,
-            card: 0,
-            source: Source::Board,
-            log: find!("ADL2_New_QueryPMLogData_Get"),
-            old: find!("ADL2_Overdrive6_CurrentPower_Get"),
-        };
+        let (log, old) = (find!("ADL2_New_QueryPMLogData_Get"), find!("ADL2_Overdrive6_CurrentPower_Get"));
+        let mut a = Self { lib, cx, card: 0, source: Source::Board, log, old };
         let mut n = 0;
         let mut cards: Vec<AdapterInfo> = Vec::new();
         if count(cx, &mut n) == 0 && (1..=250).contains(&n) {
@@ -115,7 +105,6 @@ impl Amd {
                 }
             }
         }
-        a.close();
         None
     }
     pub fn read(&self) -> Option<f32> {
@@ -136,19 +125,22 @@ impl Amd {
         };
         (0.0..2000.0).contains(&w).then_some(w)
     }
-    unsafe fn close(&mut self) {
-        if let Some(f) = GetProcAddress(self.lib, s!("ADL2_Main_Control_Destroy")) {
-            let destroy: unsafe extern "C" fn(Context) -> i32 = std::mem::transmute(f);
-            destroy(self.cx);
-        }
-    }
 }
 impl Drop for Amd {
     fn drop(&mut self) {
         unsafe {
-            self.close();
-            let _ = FreeLibrary(self.lib);
+            if let Some(f) = GetProcAddress(self.lib.0, s!("ADL2_Main_Control_Destroy")) {
+                let destroy: unsafe extern "C" fn(Context) -> i32 = std::mem::transmute(f);
+                destroy(self.cx);
+            }
         }
+    }
+}
+/// Unloaded after everything that uses it.
+struct Lib(HMODULE);
+impl Drop for Lib {
+    fn drop(&mut self) {
+        let _ = unsafe { FreeLibrary(self.0) };
     }
 }
 

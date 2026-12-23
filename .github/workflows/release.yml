@@ -14,6 +14,10 @@ jobs:
       run:
         shell: pwsh
     steps:
+      - name: Is there a key to sign with?
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: if (-not $env:UPDATE_KEY) { throw 'The secret UPDATE_KEY is missing, see CONTRIBUTING.md' }
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Inno Setup
@@ -30,10 +34,14 @@ jobs:
           if (-not $m.Success) { throw "CHANGELOG.md has no section for $version" }
           $hash = (Get-FileHash $file).Hash.ToLower()
           "$($m.Groups[1].Value.Trim())`n`nSHA-256: ``$hash``" | Set-Content notes.md
+      - name: Sign for the updates
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: ./installer/sign.ps1 ('${{ github.ref_name }}'.TrimStart('v'))
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.exe
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create ${{ github.ref_name }} (Get-Item dist/*.exe) --title "Minitoring ${{ github.ref_name }}" --notes-file notes.md
+        run: gh release create ${{ github.ref_name }} (Get-Item dist/*.exe) dist/update.txt --title "Minitoring ${{ github.ref_name }}" --notes-file notes.md

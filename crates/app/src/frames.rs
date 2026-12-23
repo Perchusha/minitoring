@@ -1,12 +1,9 @@
-//! Counts the frames of the active window from Windows' own "present" events (ETW).
+//! Counts the frames of the open games from Windows' own "present" events (ETW).
 //! Nothing is loaded into the game. Needs administrator rights.
 use crate::util::{qpc_freq, wide};
-use std::sync::{
-    atomic::{AtomicU32, Ordering::Relaxed},
-    Mutex,
-};
+use std::sync::{Mutex, RwLock};
 use windows::core::{GUID, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_SUCCESS, ERROR_WMI_INSTANCE_NOT_FOUND, WIN32_ERROR};
 use windows::Win32::System::Diagnostics::Etw::*;
 
 const DXGI: GUID = GUID::from_u128(0xCA11C036_0102_4A2D_A6AD_F03CFED5D3C9);
@@ -16,30 +13,46 @@ const NAME: &str = "MinitoringFrames";
 /// Vulkan and OpenGL frames are only seen by the kernel, without a swap chain to tell them apart.
 pub const KERNEL: u64 = 1;
 
-static TARGET: AtomicU32 = AtomicU32::new(0);
-static QUEUE: Mutex<Vec<(u64, i64)>> = Mutex::new(Vec::new());
+/// Made-up frames have this instead of a process: they belong to every overlay.
+pub const ANY: u32 = 0;
 
-pub fn set_target(pid: u32) {
-    TARGET.store(pid, Relaxed);
-    QUEUE.lock().unwrap().clear();
+pub struct Frame {
+    pub pid: u32,
+    /// Its swap chain, or `KERNEL`.
+    pub source: u64,
+    /// In seconds.
+    pub t: f64,
 }
-/// Frames since the last call: (source, time in seconds).
-pub fn drain(out: &mut Vec<(u64, f64)>) {
+
+static TARGETS: RwLock<Vec<u32>> = RwLock::new(Vec::new());
+static QUEUE: Mutex<Vec<(u32, u64, i64)>> = Mutex::new(Vec::new());
+
+/// The processes whose frames count.
+pub fn set_targets(pids: &[u32]) {
+    if *TARGETS.read().unwrap() != pids {
+        *TARGETS.write().unwrap() = pids.to_vec();
+    }
+}
+/// Frames since the last call.
+pub fn drain(out: &mut Vec<Frame>) {
     out.clear();
-    out.extend(QUEUE.lock().unwrap().drain(..).map(|(k, t)| (k, t as f64 / qpc_freq())));
+    out.extend(QUEUE.lock().unwrap().drain(..).map(|(pid, source, t)| Frame { pid, source, t: t as f64 / qpc_freq() }));
 }
 
 unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
     let r = &*rec;
     let h = &r.EventHeader;
-    if h.ProcessId != TARGET.load(Relaxed) {
+    if !TARGETS.read().unwrap().contains(&h.ProcessId) {
         return;
     }
     let data = std::slice::from_raw_parts(r.UserData as *const u8, r.UserDataLength as usize);
-    let chain = || data.get(..8).map_or(2, |b| u64::from_le_bytes(b.try_into().unwrap()).max(2));
+    // the swap chain comes first, as a pointer of the size the game uses
+    let pointer = if h.Flags as u32 & EVENT_HEADER_FLAG_32_BIT_HEADER != 0 { 4 } else { 8 };
+    let number = |b: &[u8]| b.iter().rev().fold(0u64, |n, b| n << 8 | *b as u64);
+    let chain = || data.get(..pointer).map_or(2, number).max(2);
     let key = if h.ProviderId == DXGI {
-        const PRESENT_TEST: u32 = 1; // only asks whether the window is visible, shows nothing
-        if data.get(8..12).is_some_and(|b| u32::from_le_bytes(b.try_into().unwrap()) & PRESENT_TEST != 0) {
+        const PRESENT_TEST: u64 = 1; // only asks whether the window is visible, shows nothing
+        if data.get(pointer..pointer + 4).is_some_and(|b| number(b) & PRESENT_TEST != 0) {
             return;
         }
         chain()
@@ -50,7 +63,7 @@ unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
     };
     let mut q = QUEUE.lock().unwrap();
     if q.len() < 20_000 {
-        q.push((key, h.TimeStamp));
+        q.push((h.ProcessId, key, h.TimeStamp));
     }
 }
 
@@ -150,8 +163,11 @@ impl Session {
         ))
     }
     /// Hands over what is waiting in the buffer now instead of once a second.
-    pub fn flush(&self) {
-        let _ = unsafe { ControlTraceW(self.handle, PCWSTR::null(), &mut Props::new().p, EVENT_TRACE_CONTROL_FLUSH) };
+    /// False if the session is no longer there.
+    pub fn flush(&self) -> bool {
+        unsafe {
+            ControlTraceW(self.handle, PCWSTR::null(), &mut Props::new().p, EVENT_TRACE_CONTROL_FLUSH) != ERROR_WMI_INSTANCE_NOT_FOUND
+        }
     }
 }
 impl Drop for Session {

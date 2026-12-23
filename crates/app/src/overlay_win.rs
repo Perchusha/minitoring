@@ -24,10 +24,20 @@ pub fn register_class() {
     }
 }
 
-/// `owner`: a window that must always stay right below this one.
-pub fn create(extra: WINDOW_EX_STYLE, owner: Option<HWND>) -> Result<HWND> {
+pub fn create(extra: WINDOW_EX_STYLE) -> Result<HWND> {
     let ex = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | extra;
-    unsafe { CreateWindowExW(ex, CLASS, w!(""), WS_POPUP, 0, 0, 1, 1, owner, None, Some(GetModuleHandleW(None)?.into()), None) }
+    unsafe { CreateWindowExW(ex, CLASS, w!(""), WS_POPUP, 0, 0, 1, 1, None, None, Some(GetModuleHandleW(None)?.into()), None) }
+}
+
+pub fn is_topmost(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+/// Without touching the order of the windows, which `ShowWindow` may do.
+pub fn set_visible(h: HWND, on: bool) {
+    let what = if on { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+    unsafe {
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, what | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
 
 /// The area whose edge the overlay keeps to: the inside of a game's window, or the whole screen.
@@ -45,12 +55,20 @@ unsafe fn monitor(m: HMONITOR) -> Area {
 pub fn primary_screen() -> Area {
     unsafe { monitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)) }
 }
-/// Nothing for a window that is minimized or too small to hold the overlay.
+/// The whole screen that the window is on.
+pub fn screen_of(h: HWND) -> Area {
+    unsafe { monitor(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) }
+}
+/// Is it neither minimized nor hidden, nor on another virtual desktop?
+pub fn is_open(h: HWND) -> bool {
+    unsafe { !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() && !minitoring_win::is_cloaked(h) }
+}
+/// Nothing for a window that is not open or too small to hold the overlay.
 pub fn inside_window(h: HWND) -> Option<Area> {
+    if !is_open(h) {
+        return None;
+    }
     unsafe {
-        if IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
-            return None;
-        }
         let (mut c, mut at) = (RECT::default(), POINT::default());
         GetClientRect(h, &mut c).ok()?;
         ClientToScreen(h, &mut at).ok().ok()?;
@@ -71,13 +89,56 @@ impl Area {
     }
 }
 
+/// The windows right above `h`, the nearest first.
+fn above(h: HWND) -> impl Iterator<Item = HWND> {
+    let up = |w: HWND| unsafe { GetWindow(w, GW_HWNDPREV).ok() };
+    std::iter::successors(up(h), move |w| up(*w)).take(1000) // the order can change on the way
+}
+/// Moves windows that belong together, the lowest first, right below the window `after`. They have no
+/// owner that would keep them in order: Windows refuses to move such a pair once it has come apart.
+fn insert(windows: &[HWND], after: HWND) {
+    for h in windows {
+        unsafe {
+            let _ = SetWindowPos(*h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+/// Puts the windows on top of everything without touching the focus. Unless `anyway`, only if something
+/// is wrong: games can put themselves above.
+pub fn put_on_top(windows: &[HWND], game: HWND, anyway: bool) {
+    let mut over = above(game); // the search goes on from the last one found, so their order counts too
+    if anyway || !windows.iter().all(|h| is_topmost(*h) && (game.is_invalid() || over.any(|w| w == *h))) {
+        insert(windows, HWND_TOPMOST);
+    }
+}
+/// Puts the windows right above the game, below everything that covers it.
+pub fn put_above(windows: &[HWND], game: HWND) {
+    let top = is_topmost(game);
+    // Right above a game Windows keeps a hidden window of the same game, for text input. With the overlay
+    // between the two, the game can no longer put itself on top of the others.
+    let hidden = |w: &HWND| unsafe { !IsWindowVisible(*w).as_bool() && GetWindow(*w, GW_OWNER).is_ok_and(|o| o == game) };
+    if windows.iter().all(|h| is_topmost(*h) == top) && above(game).skip_while(hidden).take(windows.len()).eq(windows.iter().copied()) {
+        return;
+    }
+    match above(game).find(|w| !hidden(w) && !windows.contains(w)) {
+        Some(w) if is_topmost(w) == top => insert(windows, w),
+        _ => {
+            // nothing of its kind is above it
+            insert(windows, HWND_TOPMOST);
+            if !top {
+                insert(windows, HWND_NOTOPMOST);
+            }
+        }
+    }
+}
+
 pub struct OverlayWindow {
     pub hwnd: HWND,
     pub at: POINT,
 }
 impl OverlayWindow {
     pub fn new() -> Result<Self> {
-        Ok(Self { hwnd: create(WINDOW_EX_STYLE(0), None)?, at: POINT::default() })
+        Ok(Self { hwnd: create(WINDOW_EX_STYLE(0))?, at: POINT::default() })
     }
     pub fn show_picture(&mut self, cv: &Canvas, at: POINT) -> Result<()> {
         self.at = at;
@@ -93,7 +154,9 @@ impl OverlayWindow {
             };
             let info = BITMAPINFO { bmiHeader: head, ..Default::default() };
             let mut bits = std::ptr::null_mut();
-            let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).inspect_err(|_| {
+                let _ = DeleteDC(dc);
+            })?;
             std::ptr::copy_nonoverlapping(cv.px.as_ptr(), bits as *mut u32, cv.px.len());
             let old = SelectObject(dc, bmp.into());
             let blend = BLENDFUNCTION {
@@ -127,15 +190,11 @@ impl OverlayWindow {
         }
     }
     pub fn set_visible(&self, on: bool) {
-        unsafe {
-            let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
+        set_visible(self.hwnd, on);
     }
-    /// Games can put themselves above; this brings the overlay back without touching the focus.
-    pub fn raise(&self) {
-        unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
+    /// Is `h` what the person sees around the middle of the overlay? Overlays don't count: clicks go through them.
+    pub fn is_over(&self, h: HWND, size: (i32, i32)) -> bool {
+        unsafe { GetAncestor(WindowFromPoint(POINT { x: self.at.x + size.0 / 2, y: self.at.y + size.1 / 2 }), GA_ROOT) == h }
     }
 }
 impl Drop for OverlayWindow {

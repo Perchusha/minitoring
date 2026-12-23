@@ -30,7 +30,8 @@ fn copy(dst: &mut [u16], s: &str) {
 }
 
 /// Adds the icon, or updates it. `on`: is the overlay shown.
-pub fn update(hwnd: HWND, on: bool, key: &str) {
+/// False if it could not be done.
+pub fn update(hwnd: HWND, on: bool, key: &str) -> bool {
     unsafe {
         let mut d = data(hwnd);
         d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
@@ -42,18 +43,16 @@ pub fn update(hwnd: HWND, on: bool, key: &str) {
         }
         let hint = if key.is_empty() { String::new() } else { format!("\n{key}: {}", if on { "hide" } else { "show" }) };
         copy(&mut d.szTip, &format!("Minitoring{hint}"));
-        if !Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() {
-            let _ = Shell_NotifyIconW(NIM_ADD, &d);
-        }
+        Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() || Shell_NotifyIconW(NIM_ADD, &d).as_bool()
     }
 }
 pub fn remove(hwnd: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data(hwnd)) };
 }
-pub fn balloon(hwnd: HWND, title: &str, text: &str) {
+pub fn balloon(hwnd: HWND, warning: bool, title: &str, text: &str) {
     let mut d = data(hwnd);
     d.uFlags = NIF_INFO;
-    d.dwInfoFlags = NIIF_WARNING;
+    d.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO };
     copy(&mut d.szInfoTitle[..63], title);
     for (d, c) in d.szInfo[..255].iter_mut().zip(text.encode_utf16().take(250).chain([0])) {
         *d = c;

@@ -45,7 +45,7 @@ impl Device {
 }
 
 pub struct GraphWindow {
-    hwnd: HWND,
+    pub hwnd: HWND,
     dc: ID3D11DeviceContext,
     comp: IDCompositionDesktopDevice,
     strip: IDCompositionSurface,
@@ -61,9 +61,14 @@ pub struct GraphWindow {
 }
 
 impl GraphWindow {
-    pub fn new(d: Device, owner: HWND, origin: POINT, r: Rect, scale: f32) -> Result<Self> {
+    pub fn new(d: Device, origin: POINT, r: Rect, scale: f32) -> Result<Self> {
+        let hwnd = overlay_win::create(WS_EX_NOREDIRECTIONBITMAP)?;
+        Self::fill(hwnd, d, origin, r, scale).inspect_err(|_| {
+            let _ = unsafe { DestroyWindow(hwnd) }; // the second time does nothing, if `Drop` was first
+        })
+    }
+    fn fill(hwnd: HWND, d: Device, origin: POINT, r: Rect, scale: f32) -> Result<Self> {
         unsafe {
-            let hwnd = overlay_win::create(WS_EX_NOREDIRECTIONBITMAP, Some(owner))?;
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
             SetWindowPos(hwnd, None, origin.x + r.x, origin.y + r.y, r.w, r.h, SWP_NOACTIVATE | SWP_NOZORDER)?;
             let Device { dc, comp } = d;
@@ -101,9 +106,7 @@ impl GraphWindow {
         }
     }
     pub fn set_visible(&self, on: bool) {
-        unsafe {
-            let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
+        overlay_win::set_visible(self.hwnd, on);
     }
     fn upload(&mut self, from: i64, to: i64) -> Result<()> {
         let (n, h) = ((to - from) as usize, self.graph.h);

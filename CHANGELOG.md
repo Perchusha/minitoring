@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 - 2026-12-23
+
+- **Minitoring updates itself.** Once a day it looks for a new release on GitHub and installs it while no game is open. The settings have a switch for this and a button to check right away. Updates are signed, and nothing else is installed.
+- **Every open game has its own overlay.** It stays with the game while you are in another program and keeps counting, and two games have two overlays. What covers the game covers its overlay too.
+- The one-line views keep the same gap inside a group whatever the numbers: a load that has been at 100% no longer leaves a hole, and the groups after it stay in place.
+- The 0.1% and 1% lows follow the last 10 seconds instead of the last minute, so they no longer stand still long after a stutter.
+- The 0.1% low appears after 100 frames instead of 1000: in a second or two instead of the dash for ten seconds or more.
+
+Fixes:
+
+- FPS in 32-bit games with vsync is counted from the game's own frames, and a menu drawn another way no longer resets the count in Vulkan games.
+- The CPU temperature no longer stays away until a restart when another monitoring program was reading it at the same moment.
+- Changing a setting doesn't make the loads jump, and "Hotkey is taken" is said once.
+- A program recognised as a game by its behaviour can be unticked in the tray menu with one click.
+- The tray icon appears even if Explorer was busy at the start.
+- Settings saved in another encoding are kept as `config.toml.bad` instead of being overwritten.
+- Other programs can no longer use the settings folder or environment variables to gain administrator rights through Minitoring.
+
 ## 0.2.0 - 2026-12-22
 
 **Minimon is now called Minitoring**, for mini and monitoring: another monitor was already using the old name. The installer replaces Minimon and keeps your settings.

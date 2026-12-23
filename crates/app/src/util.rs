@@ -1,4 +1,5 @@
 //! Small helpers: wide strings, time, the log file, paths.
+pub use minitoring_win::system::{data_dir, program_dir};
 use std::{fs, io::Write, path::PathBuf, sync::OnceLock};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
@@ -19,13 +20,9 @@ pub fn now() -> f64 {
     let _ = unsafe { QueryPerformanceCounter(&mut t) };
     t as f64 / qpc_freq()
 }
-pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("MINITORING_DIR").map(PathBuf::from);
-    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(minitoring_core::ipc::APP_DIR))
-}
 /// Until 0.2.0 the program was called Minimon: its settings move over, once.
 pub fn adopt_old_settings() {
-    if std::env::var_os("MINITORING_DIR").is_some() {
+    if minitoring_win::system::test_dir().is_some() {
         return;
     }
     let new = data_dir();

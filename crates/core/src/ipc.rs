@@ -8,3 +8,5 @@ pub const MSG_RELOAD: &str = "MinitoringReload";
 pub const MSG_QUIT: &str = "MinitoringQuit";
 /// wParam 1: let go of the hotkeys while a new one is being picked; 0: take them back.
 pub const MSG_PAUSE_KEYS: &str = "MinitoringPauseKeys";
+/// Answers 1 while an update by itself would be in the way.
+pub const MSG_IS_BUSY: &str = "MinitoringIsBusy";

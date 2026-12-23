@@ -62,8 +62,8 @@ impl Cores {
         if old.len() != self.0.len() {
             return None;
         }
-        let load = |(a, b): (&(i64, i64), &(i64, i64))| 100.0 * (1.0 - (b.0 - a.0) as f32 / (b.1 - a.1).max(1) as f32);
-        old.iter().zip(&self.0).map(load).reduce(f32::max).map(|v| v.clamp(0.0, 100.0))
+        let load = |(a, b): (&(i64, i64), &(i64, i64))| (b.1 > a.1).then(|| 100.0 * (1.0 - (b.0 - a.0) as f32 / (b.1 - a.1) as f32));
+        old.iter().zip(&self.0).filter_map(load).reduce(f32::max).map(|v| v.clamp(0.0, 100.0))
     }
 }
 
@@ -163,8 +163,21 @@ type Execute = unsafe extern "system" fn(HANDLE, PCSTR, *const u64, usize, *mut 
 struct CpuTemp {
     dev: HANDLE,
     exec: Execute,
+    close: Option<unsafe extern "system" fn(HANDLE) -> i32>,
     pci: Option<HANDLE>,
     kind: Kind,
+}
+impl Drop for CpuTemp {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(close) = self.close {
+                close(self.dev);
+            }
+            if let Some(m) = self.pci {
+                let _ = CloseHandle(m);
+            }
+        }
+    }
 }
 enum Kind {
     Ryzen,
@@ -189,8 +202,8 @@ impl CpuTemp {
     fn open() -> Result<Self, String> {
         let ryzen = cpu_is_ryzen_or_intel().ok_or("unknown processor")?;
         unsafe {
-            let dir = std::env::var("ProgramFiles").map_err(|e| e.to_string())?;
-            let dll = wide(&format!("{dir}\\PawnIO\\PawnIOLib.dll"));
+            let dir = minitoring_win::system::program_files().ok_or("no Program Files")?;
+            let dll = wide(&dir.join("PawnIO\\PawnIOLib.dll").to_string_lossy());
             let m = LoadLibraryExW(PCWSTR(dll.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32).map_err(|_| "PawnIO is not installed")?;
             let open: unsafe extern "system" fn(*mut HANDLE) -> i32 = proc(m, s!("pawnio_open")).ok_or("pawnio_open")?;
             let load: unsafe extern "system" fn(HANDLE, *const u8, usize) -> i32 = proc(m, s!("pawnio_load")).ok_or("pawnio_load")?;
@@ -200,19 +213,19 @@ impl CpuTemp {
             if hr < 0 {
                 return Err(format!("PawnIO open 0x{hr:08x}"));
             }
+            // the agreed name every monitoring program uses to take turns on this register
+            let pci = CreateMutexW(None, false, windows::core::w!("Global\\Access_PCI")).ok();
+            let mut t = CpuTemp { dev, exec, close: proc(m, s!("pawnio_close")), pci, kind: Kind::Ryzen };
             let blob = if ryzen { AMD } else { INTEL };
             let hr = load(dev, blob.as_ptr(), blob.len());
             if hr < 0 {
                 return Err(format!("PawnIO module 0x{hr:08x}"));
             }
-            // the agreed name every monitoring program uses to take turns on this register
-            let pci = CreateMutexW(None, false, windows::core::w!("Global\\Access_PCI")).ok();
-            let mut t = CpuTemp { dev, exec, pci, kind: Kind::Ryzen };
             if !ryzen {
                 let max = t.call(s!("ioctl_read_msr"), 0x1A2).ok_or("no TjMax")? >> 16 & 255;
                 t.kind = Kind::Intel { max: max as f32 };
             }
-            t.read().ok_or("no reading")?;
+            // the first reading may fail while another program holds the register, the next one will do
             Ok(t)
         }
     }
@@ -380,7 +393,7 @@ impl Gpu {
         if self.own_memory.is_empty() {
             return None;
         }
-        let bytes: u64 = self.own_memory.iter().filter_map(|&i| self.ask(SEGMENT, i)).map(|r| r[2]).sum();
+        let bytes = self.own_memory.iter().map(|&i| self.ask(SEGMENT, i).map(|r| r[2])).sum::<Option<u64>>()?;
         Some(bytes as f32 / GB)
     }
     fn clock(&self) -> Option<f32> {
@@ -388,7 +401,8 @@ impl Gpu {
         let hz = unsafe { Self::info::<[u64; 7]>(self.a.handle, ENGINE_PERF) }?[1];
         (hz > 0).then_some(hz as f32 / 1e6)
     }
-    fn read(&mut self, m: &Metrics) -> Option<Unit> {
+    /// `load`: the one to show again if it was measured just now. Nothing at all: the card has to be opened again.
+    fn read(&mut self, m: &Metrics, load: Option<f32>) -> Option<Unit> {
         let perf = if m.temp || m.power { Some(self.perf()?) } else { None };
         let mut u = Unit::default();
         if let Some(p) = &perf {
@@ -402,8 +416,11 @@ impl Gpu {
                 };
             }
         }
-        if m.load {
-            let (busy, t) = (self.busy()?, crate::util::now());
+        let busy = self.busy()?;
+        if m.load && load.is_some() {
+            u.load = load;
+        } else if m.load {
+            let t = crate::util::now();
             if let Some((b0, t0)) = self.last.replace((busy, t)) {
                 u.load = Some((busy.saturating_sub(b0) as f64 / 1e7 / (t - t0).max(1e-3) * 100.0).min(100.0) as f32);
             }
@@ -447,6 +464,8 @@ pub struct Sensors {
     temp: Option<CpuTemp>,
     gpu: Option<Gpu>,
     ticks: u32,
+    /// The last readings and their time.
+    last: (Readings, f64),
 }
 impl Sensors {
     pub fn open() -> Self {
@@ -458,17 +477,21 @@ impl Sensors {
             temp.as_ref().err().map_or("yes", |e| e),
             gpu.is_some()
         ));
-        Self { load: CpuLoad::default(), cores: Cores::default(), energy, temp: temp.ok(), gpu, ticks: 0 }
+        Self { load: CpuLoad::default(), cores: Cores::default(), energy, temp: temp.ok(), gpu, ticks: 0, last: (Readings::default(), 0.0) }
     }
     /// Only asks for what the current view shows.
     pub fn read(&mut self, m: &Metrics) -> Readings {
+        // Loads and watts are averages since the last look. Right after it, when a setting was changed,
+        // there is nothing to average yet and the last ones still hold.
+        let now = crate::util::now();
+        let last = if now - self.last.1 < 0.25 { self.last.0 } else { Readings::default() };
         let mut r = Readings {
             cpu: Unit {
                 temp: self.temp.as_ref().filter(|_| m.temp).and_then(|t| t.read()),
-                load: if m.load { self.load.read() } else { None },
-                power: self.energy.as_mut().filter(|_| m.power).and_then(|e| e.read()),
+                load: if m.load { last.cpu.load.or_else(|| self.load.read()) } else { None },
+                power: self.energy.as_mut().filter(|_| m.power).and_then(|e| last.cpu.power.or_else(|| e.read())),
             },
-            core: if m.core { self.cores.read() } else { None },
+            core: if m.core { last.core.or_else(|| self.cores.read()) } else { None },
             ram: if m.ram { memory_in_use() } else { None },
             time: m.time.then(|| unsafe { GetLocalTime() }).map(|t| (t.wHour as u8, t.wMinute as u8)),
             ..Default::default()
@@ -478,7 +501,7 @@ impl Sensors {
             self.gpu = Gpu::open(); // the driver was updated or restarted
         }
         if let Some(g) = &mut self.gpu {
-            match g.read(m) {
+            match g.read(m, last.gpu.load) {
                 Some(u) => {
                     r.gpu = u;
                     r.vram = if m.vram { g.memory() } else { None };
@@ -487,6 +510,7 @@ impl Sensors {
                 None => self.gpu = None,
             }
         }
+        self.last = (r, if last == Readings::default() { now } else { self.last.1 });
         r
     }
 }

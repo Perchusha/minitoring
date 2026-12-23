@@ -7,3 +7,4 @@ pub mod hotkey;
 pub mod ipc;
 pub mod overlay;
 pub mod stats;
+pub mod update;

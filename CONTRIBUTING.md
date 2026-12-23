@@ -39,4 +39,6 @@ Close an installed copy first, only one runs at a time. Set `MINITORING_DIR` to 
 
 ## Releasing
 
-Raise the version in `Cargo.toml`, add a section to `CHANGELOG.md`, commit, then push a tag such as `v0.1.3`. GitHub builds the installer and publishes the release.
+Raise the version in `Cargo.toml`, add a section to `CHANGELOG.md`, commit, then push a tag such as `v0.1.3`. GitHub builds the installer, signs the update and publishes the release. Installed copies pick it up within a day.
+
+They only accept releases signed with the key whose public half is `assets/update.pub`. The private half is the repository secret `UPDATE_KEY`; without it the workflow stops. `tools/update-key.ps1` makes a new pair, but copies installed before the change won't accept the new key, so keep the old one safe.

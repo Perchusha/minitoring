@@ -43,7 +43,13 @@ Click the tray icon for the settings: which readings each view shows, font size,
 
 ![The settings window](docs/settings.png)
 
-**Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. In a game the overlay stays inside its window and counts FPS. If Minitoring got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open.
+**Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. Every open game gets its own overlay, which stays inside the game's window and counts its FPS, also while you are in another program. Two games, two overlays. If Minitoring got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open.
+
+## Updates
+
+Once a day Minitoring looks for a new release here on GitHub. If there is one, it installs it while no game is open: the overlay goes away for a few seconds and comes back as the new version. You can switch this off, or check right away, on the last page of the settings.
+
+Only releases signed with the project's key are installed. [SECURITY.md](SECURITY.md) has the details.
 
 ## What it costs
 
@@ -76,10 +82,11 @@ Nothing is loaded into the game. Minitoring needs administrator rights to see fr
 
 ## Good to know
 
+- Install it from an account with administrator rights. With someone else's administrator password it won't start with Windows by itself.
 - Old games in exclusive full screen may cover the overlay. Borderless and windowed modes work.
 - AMD cards before the RX 7000 series report the power of the chip, not of the whole card, so the number is lower.
 - Intel graphics cards don't show power.
-- 0.1% lows appear after the first thousand frames.
+- The 0.1% and 1% lows cover the last 10 seconds and appear after the first hundred frames. Below 200 FPS the 0.1% low is simply the slowest frame of those 10 seconds.
 - Without PawnIO everything works except the processor temperature. Uninstalling Minitoring leaves PawnIO in place, because other programs may use it.
 
 ## SteamOS

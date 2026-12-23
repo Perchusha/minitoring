@@ -16,6 +16,8 @@ DefaultDirName={autopf}\Minitoring
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
+; an update without a window skips the driver, which must not count as the person's own choice later
+UsePreviousTasks=no
 ; the program runs with administrator rights, so its folder must be one that only administrators can change
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -56,9 +58,15 @@ Filename: "{app}\minitoring.exe"; Parameters: "--quit"; Flags: runhidden waitunt
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM minitoring-settings.exe"; Flags: runhidden waituntilterminated; RunOnceId: "settings"
 Filename: "{app}\minitoring.exe"; Parameters: "--remove-task"; Flags: runhidden waituntilterminated; RunOnceId: "task"
 
+; what an update by the program itself leaves behind
+[UninstallDelete]
+Type: files; Name: "{app}\minitoring-update.exe"
+Type: files; Name: "{app}\update.log"
+
 [Code]
 var
   Download: TDownloadWizardPage;
+  Closed, Finished: Boolean;
 
 function HasPawnIO: Boolean;
 begin
@@ -121,6 +129,7 @@ var
 begin
   if FileExists(ExpandConstant('{app}\minitoring.exe')) then
   begin
+    Closed := True;
     Exec(ExpandConstant('{app}\minitoring.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM minitoring-settings.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
@@ -128,6 +137,21 @@ begin
   if WizardIsTaskSelected('pawnio') then
     InstallPawnIO;
   Result := '';
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+begin
+  if Step = ssPostInstall then
+    Finished := True;
+end;
+
+{ An update without a window that didn't work out: bring back the overlay that it closed. }
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if Closed and not Finished and WizardSilent then
+    Exec(ExpandConstant('{app}\minitoring.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

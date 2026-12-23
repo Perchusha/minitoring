@@ -1,13 +1,15 @@
 #![windows_subsystem = "windows"]
 //! The settings window. It is a separate program, so its memory is gone once it is closed.
 mod system;
+mod update;
 mod widgets;
 
 use eframe::egui::*;
-use minitoring_core::{config::*, games, hotkey::Hotkey, ipc};
+use minitoring_core::{config::*, games, hotkey::Hotkey, ipc, update::Version};
 use minitoring_win::Kind;
 use std::{
     path::PathBuf,
+    sync::mpsc::{channel, Receiver, TryRecvError},
     time::{Duration, Instant, SystemTime},
 };
 use widgets::*;
@@ -32,6 +34,45 @@ impl Key {
     }
 }
 
+impl Update {
+    fn check() -> Self {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || tx.send(update::check().map(|o| o.map(|o| o.version)).map_err(update::Problem::text)));
+        Self::Checking(rx)
+    }
+    fn install() -> Self {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || tx.send(update::install_newest(true)));
+        Self::Installing(rx, Instant::now())
+    }
+    /// Looks whether the work in the background is done.
+    fn advance(&mut self) {
+        let next = match self {
+            Self::Checking(rx) => match rx.try_recv() {
+                Ok(Ok(None)) => Self::Newest,
+                Ok(Ok(Some(v))) => Self::Available(v),
+                Ok(Err(e)) => Self::Failed(e),
+                Err(_) => return,
+            },
+            Self::Installing(rx, since) => match rx.try_recv() {
+                // normally the installer closes this window within seconds
+                Ok(Ok(update::Done::Started)) => {
+                    *since = Instant::now();
+                    return;
+                }
+                Ok(Ok(_)) => Self::Newest,
+                Ok(Err(e)) => Self::Failed(e),
+                Err(TryRecvError::Disconnected) if since.elapsed() > Duration::from_secs(180) => {
+                    Self::Failed("The update did not finish. Try again, or download it from GitHub".into())
+                }
+                _ => return,
+            },
+            _ => return,
+        };
+        *self = next;
+    }
+}
+
 struct Picking {
     key: Key,
     /// Becomes true once nothing is held: the Enter that pressed the button must not be taken.
@@ -52,8 +93,20 @@ struct Program {
     game: bool,
 }
 
+/// What the update row says. The network is only used after a press of its button.
+enum Update {
+    Idle,
+    Checking(Receiver<Result<Option<Version>, String>>),
+    Newest,
+    Available(Version),
+    /// The installer is being downloaded, or has started already and will close this window.
+    Installing(Receiver<Result<update::Done, String>>, Instant),
+    Failed(String),
+}
+
 struct Window {
     tab: Tab,
+    update: Update,
     programs: Vec<Program>,
     programs_at: Option<Instant>,
     cfg: Config,
@@ -105,7 +158,18 @@ impl Window {
         w
     }
     fn with(cfg: Config, path: PathBuf, tab: Tab) -> Self {
-        Self { tab, programs: Vec::new(), programs_at: None, welcome: !cfg.welcomed, cfg, path, stamp: None, picking: None, note: None }
+        Self {
+            tab,
+            update: Update::Idle,
+            programs: Vec::new(),
+            programs_at: None,
+            welcome: !cfg.welcomed,
+            cfg,
+            path,
+            stamp: None,
+            picking: None,
+            note: None,
+        }
     }
     fn modified(&self) -> Option<SystemTime> {
         std::fs::metadata(&self.path).and_then(|m| m.modified()).ok()
@@ -143,6 +207,7 @@ impl Window {
                 };
                 p.armed = false;
                 p.since = Instant::now();
+                system::pause_keys(true); // the overlay takes its keys back after a while
                 self.note = problem.map(|t| (key, t));
                 if self.note.is_none() {
                     *key.of(&mut self.cfg.hotkeys) = h;
@@ -266,7 +331,7 @@ impl Window {
             });
         });
         ui.add_space(4.0);
-        if let Some(t) = tabs(ui, &[(Tab::Overlay, "Look"), (Tab::Games, "Games"), (Tab::General, "Hotkeys and startup")], self.tab) {
+        if let Some(t) = tabs(ui, &[(Tab::Overlay, "Look"), (Tab::Games, "Games"), (Tab::General, "Hotkeys, startup, updates")], self.tab) {
             self.tab = t;
             self.programs_at = None;
         }
@@ -301,7 +366,30 @@ impl Window {
         title(ui, "Behaviour");
         let desktop = switch_row(ui, "Show on the desktop too, not only in games", &mut self.cfg.on_desktop);
         let start = switch_row(ui, "Start with Windows", &mut self.cfg.autostart);
-        desktop || start
+        ui.add_space(14.0);
+        title(ui, "Updates");
+        let auto = switch_row(ui, "Install updates automatically, while no game is open", &mut self.cfg.auto_update);
+        self.update_row(ui);
+        desktop || start || auto
+    }
+    fn update_row(&mut self, ui: &mut Ui) {
+        self.update.advance();
+        let current = Version::current();
+        let (text, action) = match &self.update {
+            Update::Idle | Update::Failed(_) => (format!("Version {current}"), Some("Check for updates".to_string())),
+            Update::Checking(_) => (format!("Version {current}. Checking…"), None),
+            Update::Newest => (format!("Version {current} is the newest one"), Some("Check for updates".to_string())),
+            Update::Available(v) => (format!("Version {current}"), Some(format!("Update to {v}"))),
+            Update::Installing(..) => ("Updating… Minitoring will be back in a moment".to_string(), None),
+        };
+        let ready = matches!(self.update, Update::Available(_));
+        let pressed = row(ui, 38.0, &text, |ui| action.is_some_and(|a| button(ui, vec2(160.0, 30.0), &a, ready).clicked()));
+        if let Update::Failed(e) = &self.update {
+            ui.label(RichText::new(e).font(font(13.0)).color(WARN));
+        }
+        if pressed {
+            self.update = if ready { Update::install() } else { Update::check() };
+        }
     }
     /// Open programs and the ones the person has already decided about.
     fn refresh_programs(&mut self) {
@@ -320,7 +408,7 @@ impl Window {
         if self.programs_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
             self.refresh_programs();
         }
-        ui.label(RichText::new("In a game the overlay stays inside its window and counts FPS. Games are recognised automatically. If Minitoring got one wrong, switch it here: start the program and it will appear in the list.").font(font(14.0)).color(MUTED));
+        ui.label(RichText::new("Every open game has its own overlay, which stays inside the game's window and counts its FPS. Games are recognised automatically. If Minitoring got one wrong, switch it here: start the program and it will appear in the list.").font(font(14.0)).color(MUTED));
         ui.add_space(10.0);
         let mut changed = false;
         if self.programs.is_empty() {
@@ -424,9 +512,12 @@ fn full_height() -> f32 {
 }
 
 fn main() -> eframe::Result {
-    system::safe_dll_search();
+    system::harden();
+    if std::env::args().nth(1).as_deref() == Some(minitoring_core::update::ARG) {
+        std::process::exit(update::install_newest(false).is_err() as i32);
+    }
     // with settings of its own (see CONTRIBUTING.md) it is a test copy that may run beside the real one
-    if std::env::var_os("MINITORING_DIR").is_none() && system::focus_existing() {
+    if system::test_dir().is_none() && system::focus_existing() {
         return Ok(());
     }
     let welcome = !Config::load(&system::config_path()).welcomed;
@@ -480,6 +571,9 @@ mod tests {
         }
         fn click(&mut self, text: &str) {
             let at = self.frame(vec![]).into_iter().find(|t| t.0 == text).unwrap_or_else(|| panic!("no {text:?} on the page")).1.center();
+            self.click_at(at);
+        }
+        fn click_at(&mut self, at: Pos2) {
             let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
             self.frame(vec![Event::PointerMoved(at)]);
             self.frame(vec![button(true)]);
@@ -521,5 +615,37 @@ mod tests {
         assert!(!p.w.cfg.views.graph.fps, "the graph view keeps its own changes");
         p.click("Reset"); // nothing left to do, nothing breaks
         assert_eq!(p.w.cfg.views.minimal, Views::default().minimal);
+    }
+    #[test]
+    fn update_row_follows_the_work() {
+        let mut p = Page::new("update", Config::default());
+        p.w.tab = Tab::General;
+        let version = format!("Version {}", Version::current());
+        assert!(p.has(&version) && p.has("Check for updates"), "no network before the button is pressed");
+        let (tx, rx) = channel();
+        p.w.update = Update::Checking(rx);
+        assert!(p.has(&format!("{version}. Checking…")) && !p.has("Check for updates"));
+        tx.send(Ok(Version::parse("9.0.0"))).unwrap();
+        assert!(p.has("Update to 9.0.0"));
+        let (tx, rx) = channel();
+        p.w.update = Update::Installing(rx, Instant::now());
+        assert!(p.has("Updating… Minitoring will be back in a moment"));
+        tx.send(Err("No luck".into())).unwrap();
+        assert!(p.has("No luck") && p.has("Check for updates"));
+        let (tx, rx) = channel();
+        p.w.update = Update::Checking(rx);
+        tx.send(Ok(None)).unwrap();
+        assert!(p.has(&format!("{version} is the newest one")));
+    }
+    #[test]
+    fn automatic_updates_can_be_switched_off() {
+        let mut p = Page::new("auto", Config::default());
+        p.w.tab = Tab::General;
+        assert!(p.w.cfg.auto_update);
+        let text = "Install updates automatically, while no game is open";
+        let at = p.frame(vec![]).into_iter().find(|t| t.0 == text).unwrap().1;
+        assert!(at.right() < WIDTH - 24.0 - 44.0, "room for the switch: {at:?}");
+        p.click_at(pos2(WIDTH - 40.0, at.center().y));
+        assert!(!p.w.cfg.auto_update && !Config::load(&p.w.path).auto_update);
     }
 }

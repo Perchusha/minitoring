@@ -56,10 +56,10 @@ struct Row {
 }
 
 /// How many digits each value gets a place for in the one-line views. A place grows at once and shrinks
-/// only after the value has stayed shorter for a while: the gaps stay equal, and a load that flickers
-/// between 99% and 100% doesn't push everything after it back and forth.
+/// only after the value has stayed shorter for a while: power that flickers between 99 and 100 W doesn't
+/// push everything after it back and forth. Loads need none of this, see `Scene::BORROW`.
 #[derive(Clone, Debug)]
-pub struct Room([Slot; 14]);
+pub struct Room([Slot; 11]);
 #[derive(Clone, Copy, Debug)]
 struct Slot {
     digits: usize,
@@ -74,21 +74,23 @@ impl Default for Room {
     }
 }
 impl Room {
-    /// CPU and GPU temperature, load and power; FPS and the two lows; then the places named below.
-    const MIN: [usize; 14] = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 1, 1, 1];
-    const CORE: usize = 9;
-    const CLOCK: usize = 10;
-    const VRAM: usize = 11;
-    const RAM: usize = 12;
-    const FRAME_TIME: usize = 13;
+    /// Temperature and power of the CPU, then of the GPU; FPS and the two lows; then the places named below.
+    const MIN: [usize; 11] = [2, 2, 2, 2, 2, 2, 2, 3, 1, 1, 1];
+    const FPS: usize = 4;
+    const LOW01: usize = 5;
+    const LOW1: usize = 6;
+    const CLOCK: usize = 7;
+    const VRAM: usize = 8;
+    const RAM: usize = 9;
+    const FRAME_TIME: usize = 10;
     const HOLD_S: f64 = 30.0;
     /// Call it with every new set of readings; `now` in seconds.
     pub fn update(&mut self, r: &Readings, now: f64) {
         let whole = |v: Option<f32>| v.map(|v| v.round() as u32);
-        let units = [&r.cpu, &r.gpu].map(|u| [whole(u.temp), whole(u.load), whole(u.power)]);
+        let units = [&r.cpu, &r.gpu].map(|u| [whole(u.temp), whole(u.power)]);
         // these are shown with one decimal: 9.96 becomes 10.0 and takes two digits
         let tenths = |v: Option<f32>| v.map(|v| ((v * 10.0).round() / 10.0) as u32);
-        let more = [whole(r.core), whole(r.clock), tenths(r.vram), tenths(r.ram), tenths(r.frame_time)];
+        let more = [whole(r.clock), tenths(r.vram), tenths(r.ram), tenths(r.frame_time)];
         let values = units.into_iter().flatten().chain([r.fps, r.low01, r.low1]).chain(more);
         for ((s, v), min) in self.0.iter_mut().zip(values).zip(Self::MIN) {
             let digits = v.map_or(0, |v| v.to_string().len()).max(min);
@@ -146,12 +148,12 @@ fn rows(m: &Metrics, r: &Readings, card: bool, room: &Room) -> Vec<Row> {
     let val = |v: Option<f32>, unit: &str| v.map_or("–".to_string(), |v| format!("{}{unit}", v.round() as i32));
     let one = |v: f32, unit: &str| format!("{v:.1}{unit}");
 
-    for (label, rgb, u, at) in [("CPU", CPU, &r.cpu, 0), ("GPU", GPU, &r.gpu, 3)] {
+    for (label, rgb, u, at) in [("CPU", CPU, &r.cpu, 0), ("GPU", GPU, &r.gpu, 2)] {
         // what only this one has: a word before the value for the line, and a name for the card
         let mut own: Vec<(Option<&str>, &str, Cell)> = Vec::new();
         if at == 0 {
             if let Some(v) = r.core.filter(|_| m.core) {
-                own.push((Some("core"), "Core", cell(val(Some(v), "%"), GREY, room.of(Room::CORE, "%"))));
+                own.push((Some("core"), "Core", cell(val(Some(v), "%"), GREY, "100%")));
             }
         } else {
             if let Some(v) = r.clock.filter(|_| m.clock) {
@@ -167,10 +169,10 @@ fn rows(m: &Metrics, r: &Readings, card: bool, room: &Room) -> Vec<Row> {
                 cells.push(cell(val(u.temp, "°"), WHITE, place(at, "°", "88°")));
             }
             if load {
-                cells.push(cell(val(u.load, "%"), GREY, place(at + 1, "%", "100%")));
+                cells.push(cell(val(u.load, "%"), GREY, if card { "100%" } else { "88%" }));
             }
             if power {
-                cells.push(cell(val(u.power, " W"), GREY, place(at + 2, " W", "888 W")));
+                cells.push(cell(val(u.power, " W"), GREY, place(at + 1, " W", "888 W")));
             }
         }
         if card {
@@ -197,10 +199,10 @@ fn rows(m: &Metrics, r: &Readings, card: bool, room: &Room) -> Vec<Row> {
         let text = r.frame_time.map_or("–".to_string(), |v| one(v, " ms"));
         cell(text, GREY, room.of(Room::FRAME_TIME, ".8 ms"))
     });
-    let lows: Vec<_> = [(m.low01, "0.1%", r.low01, 7), (m.low1, "1%", r.low1, 8)].into_iter().filter(|l| l.0).collect();
+    let lows: Vec<_> = [(m.low01, "0.1%", r.low01, Room::LOW01), (m.low1, "1%", r.low1, Room::LOW1)].into_iter().filter(|l| l.0).collect();
     let mut first = Vec::new();
     if m.fps {
-        first.push(cell(num(r.fps), WHITE, place(6, "", "888")));
+        first.push(cell(num(r.fps), WHITE, place(Room::FPS, "", "888")));
     } else if card && !lows.is_empty() {
         first.push(cell(String::new(), WHITE, ""));
     }
@@ -260,9 +262,9 @@ impl Scene {
         cv
     }
 
-    /// One rule for every view: the same gap between the groups (CPU, GPU, FPS, graph) and the same
-    /// gap between everything inside a group. Returns each text with its left edge, and where the
-    /// line ends, without the padding on the right.
+    /// One rule for every view: the same gap between everything inside a group (CPU, GPU, FPS), whatever
+    /// the numbers. Room that a shorter number leaves goes behind the group, so the next one stays in
+    /// place. Returns each text with its left edge, and where the line ends, without the padding on the right.
     fn line_up<'s>(&'s self, t: &Text) -> (Vec<(f32, &'s str, Rgb)>, f32) {
         let em = self.px;
         let (between, inside) = (Self::BETWEEN * em, Self::INSIDE * em);
@@ -272,16 +274,22 @@ impl Scene {
             x += if n > 0 { between } else { 0.0 };
             out.push((x, r.label.as_str(), r.rgb));
             x += t.width(&r.label);
+            let mut end = x; // of the texts; `x` moves on by the room kept for them
             for c in &r.cells {
-                x += inside + Self::cell_width(t, c);
-                out.push((x - t.width(&c.text), &c.text, c.rgb));
+                out.push((end + inside, &c.text, c.rgb));
+                end += inside + t.width(&c.text);
+                x += inside + t.width(if c.room.is_empty() { &c.text } else { &c.room });
             }
+            x = x.max(end - Self::BORROW * em);
         }
         (out, x)
     }
     const PAD: f32 = 1.0;
-    const BETWEEN: f32 = 1.25;
+    const BETWEEN: f32 = 1.5;
     const INSIDE: f32 = 0.5;
+    /// How far a group may reach into the space behind it: one digit. A load of 100% takes it for its
+    /// third digit, so nothing moves when it comes or goes and no place has to be kept empty for it.
+    const BORROW: f32 = 0.6;
 
     fn draw_line(&self, t: &Text) -> Picture {
         let em = self.px;
@@ -446,18 +454,18 @@ mod tests {
             (p.canvas.w as i32, p.canvas.h as i32, p.graph)
         };
         let near = |a: (i32, i32, Option<Rect>), w: i32, h: i32| assert!((a.0 - w).abs() <= 3 && (a.1 - h).abs() <= 1, "{a:?} vs {w}x{h}");
-        near(size(&cfg), 279, 27);
+        near(size(&cfg), 286, 27);
         cfg.view = View::Detailed;
         near(size(&cfg), 177, 78);
         cfg.view = View::Graph;
         near(size(&cfg), 177, 117);
         cfg.place = Place::Center;
-        near(size(&cfg), 547, 27);
+        near(size(&cfg), 557, 27);
     }
     #[test]
     fn gaps_are_equal_in_every_line() {
         let font = FontRef::try_from_slice(FONT).unwrap();
-        let r = Readings { gpu: Unit { temp: Some(63.0), load: Some(98.0), power: Some(324.0) }, ..full() };
+        let r = Readings { gpu: Unit { temp: Some(63.0), load: Some(98.0), power: Some(324.0) }, core: Some(100.0), ..full() };
         for view in View::ALL {
             let mut cfg = Config { view, place: Place::Center, ..Config::default() };
             for all in [false, true] {
@@ -476,13 +484,40 @@ mod tests {
         }
     }
     #[test]
+    fn full_load_moves_nothing_and_leaves_no_hole() {
+        let font = FontRef::try_from_slice(FONT).unwrap();
+        for view in View::ALL {
+            let cfg = Config { view, place: Place::Center, ..Config::default() };
+            let mut room = Room::default();
+            let mut first = None;
+            for (now, load) in [98.0, 100.0, 98.0, 5.0, 100.0].into_iter().enumerate() {
+                let unit = Unit { temp: Some(71.0), load: Some(load), power: Some(107.0) };
+                let r = Readings { cpu: unit, gpu: unit, ..full() };
+                room.update(&r, now as f64);
+                let s = Scene::new(&cfg, &r, &room, 1.0);
+                let t = Text::new(&font, s.px);
+                let (texts, end) = s.line_up(&t);
+                let groups: Vec<_> = texts.iter().filter(|x| matches!(x.1, "CPU" | "GPU" | "FPS")).map(|x| x.0).collect();
+                assert_eq!(*first.get_or_insert((groups.clone(), end)), (groups, end), "{view:?} at {load}%");
+                for w in texts.windows(2) {
+                    let gap = w[1].0 - w[0].0 - t.width(w[0].1);
+                    if matches!(w[1].1, "GPU" | "FPS") {
+                        assert!(gap > 1.7 * Scene::INSIDE * s.px, "{view:?} at {load}%: groups run together");
+                    } else {
+                        assert!((gap - Scene::INSIDE * s.px).abs() < 0.01, "{view:?} at {load}%: {} to {}: {gap}", w[0].1, w[1].1);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn flickering_digits_do_not_move_anything() {
         let cfg = Config { view: View::Detailed, place: Place::Center, ..Config::default() };
-        let at = |load| Readings { gpu: Unit { temp: Some(63.0), load: Some(load), power: Some(324.0) }, ..full() };
+        let at = |power| Readings { gpu: Unit { temp: Some(63.0), load: Some(50.0), power: Some(power) }, ..full() };
         let mut room = Room::default();
-        let mut width = |load, now| {
-            room.update(&at(load), now);
-            Scene::new(&cfg, &at(load), &room, 1.0).draw().canvas.w
+        let mut width = |power, now| {
+            room.update(&at(power), now);
+            Scene::new(&cfg, &at(power), &room, 1.0).draw().canvas.w
         };
         let short = width(99.0, 0.0);
         let long = width(100.0, 1.0);

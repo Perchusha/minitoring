@@ -3,35 +3,41 @@
 mod amd;
 mod frames;
 mod graph_win;
+mod monitor;
 mod overlay_win;
 mod sensors;
 mod task;
 mod tray;
 mod util;
 
-use graph_win::GraphWindow;
-use minitoring_core::{config::*, games, hotkey::Hotkey, ipc, overlay::*, stats::FrameStats};
+use frames::Frame;
+use minitoring_core::{config::*, games, hotkey::Hotkey, ipc, overlay::Readings, update};
 use minitoring_win::Kind;
-use overlay_win::OverlayWindow;
+use monitor::{Frames, Monitor};
 use std::{cell::RefCell, path::PathBuf, sync::OnceLock};
 use util::*;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const TICK: usize = 1; // once a second: sensors and text
-const GRAPH: usize = 2; // ten times a second: hand new frames to the graph
+const GRAPH: usize = 2; // ten times a second: hand new frames to the graphs
 const FOLLOW: usize = 4; // only while a game window is being dragged
+const TRAY: usize = 6; // until the icon could be added
+const UPDATE: usize = 5; // now and then: is it time to look for a new version?
 const KEYS_BACK: usize = 3; // take the hotkeys back if the settings window died while picking one
+
+const SETTINGS_EXE: &str = "minitoring-settings.exe";
 
 struct Messages {
     reload: u32,
     quit: u32,
     pause_keys: u32,
+    is_busy: u32,
     taskbar: u32,
 }
 fn messages() -> &'static Messages {
@@ -42,6 +48,7 @@ fn messages() -> &'static Messages {
             reload: reg(ipc::MSG_RELOAD),
             quit: reg(ipc::MSG_QUIT),
             pause_keys: reg(ipc::MSG_PAUSE_KEYS),
+            is_busy: reg(ipc::MSG_IS_BUSY),
             taskbar: reg("TaskbarCreated"),
         }
     })
@@ -51,31 +58,37 @@ struct App {
     main: HWND,
     cfg: Config,
     file: PathBuf,
-    overlay: OverlayWindow,
-    graph: Option<(GraphWindow, Rect)>,
+    /// One for every open game, for as long as the game runs.
+    games: Vec<Monitor>,
+    /// Shown while no game can be seen.
+    desktop: Monitor,
     device: Option<graph_win::Device>,
-    scene: Option<Scene>,
-    room: Room,
+    readings: Readings,
     sensors: Option<sensors::Sensors>,
     session: Option<frames::Session>,
-    session_failed: bool,
-    stats: FrameStats,
-    last_frame: f64,
-    /// When the current run of frames without a pause began.
-    run_start: f64,
+    /// After a failure it is tried again, but not before this time.
+    session_wait: f64,
+    session_error: String,
+    /// Hotkeys that belong to another program.
+    busy_keys: Vec<String>,
+    /// The game window that is being moved.
+    dragged: HWND,
+    /// The active program: the last one that isn't Minitoring itself.
     window: HWND,
+    pid: u32,
     kind: Kind,
     path: String,
+    /// Frames of the active program while it may still turn out to be a game.
+    candidate: Option<Frames>,
     /// The last program the person used, apart from the desktop and Minitoring itself.
     last_app: String,
     /// Games recognised by how they behave, until Minitoring is closed.
     learned: Vec<games::Rule>,
+    /// Have the open windows been searched for games since the rules changed?
+    searched: bool,
     ticks: u32,
-    size: (i32, i32),
-    pid: u32,
-    source: u64,
-    queue: Vec<(u64, f64)>,
-    shown: bool,
+    queue: Vec<Frame>,
+    graph_on: bool,
     sim: Option<Sim>,
 }
 /// Made-up frames for trying the look without a game: `--sim 144`.
@@ -90,8 +103,12 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
 }
 
-/// The active window and the process whose frames count. Store apps draw in a child of a shared frame window.
-fn foreground() -> (HWND, u32) {
+fn take_app() -> Option<App> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take()))
+}
+
+/// The process whose frames count for a window. Store apps draw in a child of a shared frame window.
+fn process_of(h: HWND) -> u32 {
     unsafe extern "system" fn child(h: HWND, l: LPARAM) -> BOOL {
         let out = &mut *(l.0 as *mut (u32, u32));
         let mut p = 0;
@@ -102,7 +119,6 @@ fn foreground() -> (HWND, u32) {
         (p == out.0).into()
     }
     unsafe {
-        let h = GetForegroundWindow();
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let mut name = [0u16; 32];
@@ -112,8 +128,34 @@ fn foreground() -> (HWND, u32) {
             let _ = EnumChildWindows(Some(h), Some(child), LPARAM(&mut found as *mut _ as isize));
             pid = found.1;
         }
-        (h, pid)
+        pid
     }
+}
+/// The window of a process that the overlay can hold on to, now or once it is restored.
+fn window_of(open: &[HWND], pid: u32) -> Option<HWND> {
+    let own = || open.iter().copied().filter(|h| process_of(*h) == pid);
+    own().find(|h| overlay_win::inside_window(*h).is_some()).or_else(|| own().find(|h| unsafe { IsIconic(*h).as_bool() }))
+}
+/// The active window and its process, unless it is one of our own.
+fn active() -> Option<(HWND, u32)> {
+    let window = unsafe { GetForegroundWindow() };
+    let pid = process_of(window);
+    (pid != 0 && pid != unsafe { GetCurrentProcessId() }).then_some((window, pid))
+}
+fn settings_window() -> Option<HWND> {
+    unsafe { FindWindowW(None, PCWSTR(wide(ipc::SETTINGS_TITLE).as_ptr())).ok() }
+}
+fn exists(h: HWND) -> bool {
+    unsafe { IsWindow(Some(h)).as_bool() }
+}
+/// Closed, or hidden for good: some games only hide the window of their launcher or opening screen.
+fn is_gone(h: HWND) -> bool {
+    unsafe { !exists(h) || (!IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool()) }
+}
+/// Where the overlay of a game goes. Nowhere while the game is minimized.
+fn area_of(window: HWND, active: bool) -> Option<overlay_win::Area> {
+    // a small window can't hold the overlay, so it goes to the screen while the game is active
+    overlay_win::inside_window(window).or_else(|| (active && overlay_win::is_open(window)).then(|| overlay_win::screen_of(window)))
 }
 
 impl App {
@@ -124,7 +166,7 @@ impl App {
     /// Brings everything in line with the settings: what runs, what is stopped, what is on screen.
     fn apply(&mut self) {
         let on = self.cfg.visible;
-        tray::update(self.main, on, &self.cfg.hotkeys.toggle.to_string());
+        self.update_tray();
         unsafe {
             if on {
                 SetTimer(Some(self.main), TICK, 1000, None);
@@ -132,141 +174,203 @@ impl App {
                 let _ = KillTimer(Some(self.main), TICK);
             }
         }
-        if on && self.sensors.is_none() {
+        if !on {
+            self.games.clear();
+            self.desktop.show(false, &mut self.device);
+            self.desktop.drop_graph();
+            (self.pid, self.candidate, self.searched) = (0, None, false);
+            self.path.clear();
+            return self.listen();
+        }
+        if self.sensors.is_none() {
             self.sensors = Some(sensors::Sensors::open());
         }
-        self.scene = None;
-        if on {
-            self.pid = 0; // look at the active program afresh: its rule may have changed
-            self.retarget();
-            self.tick();
-        } else {
-            self.graph = None;
-            self.show(false);
-            self.count_frames(false);
+        self.monitors().for_each(Monitor::redraw);
+        if !std::mem::replace(&mut self.searched, true) {
+            self.find_games();
         }
-        self.graph_timer();
+        self.retarget();
+        self.tick();
     }
-    fn graph_timer(&self) {
+    fn update_tray(&self) {
+        let done = tray::update(self.main, self.cfg.visible, &self.cfg.hotkeys.toggle.to_string());
         unsafe {
-            if self.graph.is_some() && self.shown {
-                SetTimer(Some(self.main), GRAPH, 100, None);
+            if done {
+                let _ = KillTimer(Some(self.main), TRAY);
             } else {
-                let _ = KillTimer(Some(self.main), GRAPH);
+                SetTimer(Some(self.main), TRAY, 5000, None); // Explorer is busy or not there yet
             }
         }
     }
-    fn show(&mut self, on: bool) {
-        if self.shown != on {
-            self.shown = on;
-            self.overlay.set_visible(on);
-            if let Some((g, _)) = &self.graph {
-                g.set_visible(on);
+    fn monitors(&mut self) -> impl Iterator<Item = &mut Monitor> {
+        self.games.iter_mut().chain([&mut self.desktop])
+    }
+    /// Gives an overlay to every game that is open already and takes it from what is no longer a game.
+    fn find_games(&mut self) {
+        self.kind = self.kind_of(&self.path);
+        let mut games = std::mem::take(&mut self.games);
+        games.retain(|g| self.kind_of(&g.path) == Kind::Game);
+        self.games = games;
+        let open = minitoring_win::open_windows();
+        let mut seen: Vec<u32> = self.games.iter().map(|g| g.pid).chain([unsafe { GetCurrentProcessId() }]).collect();
+        for h in &open {
+            let pid = process_of(*h);
+            if seen.contains(&pid) {
+                continue;
             }
-            self.graph_timer();
-        }
-    }
-    fn forget_frames(&mut self) {
-        self.stats.reset();
-        self.last_frame = 0.0;
-        self.source = 0;
-        if let Some((g, _)) = &mut self.graph {
-            g.graph.clear();
-            let _ = g.restart();
-        }
-    }
-    fn retarget(&mut self) {
-        let (window, pid) = foreground();
-        if pid != 0 && pid != unsafe { GetCurrentProcessId() } {
-            self.window = window;
-        }
-        if pid != self.pid && pid != 0 && pid != unsafe { GetCurrentProcessId() } {
-            self.pid = pid;
-            self.path = minitoring_win::process_path(pid);
-            self.identify();
-            if !games::is_system(&self.path) && !self.path.is_empty() {
-                self.last_app = self.path.clone();
-            }
-            frames::set_target(pid);
-            self.forget_frames();
-            self.count_frames(self.may_be_game());
-        }
-        if self.shown {
-            self.overlay.raise();
-            self.follow();
-        }
-    }
-    fn identify(&mut self) {
-        self.kind = minitoring_win::classify(&self.path, &self.cfg.apps);
-        if self.kind == Kind::Unknown {
-            self.kind = games::by_path(&self.path, &self.learned);
-        }
-    }
-    /// Frames are counted only for games and for full-screen programs we can't place yet.
-    fn may_be_game(&self) -> bool {
-        match self.kind {
-            Kind::Game => true,
-            Kind::App => false,
-            Kind::Unknown => minitoring_win::is_fullscreen(self.window),
-        }
-    }
-    /// Starts or stops listening to frame events. On the desktop nothing is listened to at all.
-    fn count_frames(&mut self, on: bool) {
-        let on = on && self.cfg.visible && self.metrics().needs_frames();
-        if !on {
-            self.session = None;
-            self.session_failed = false;
-        } else if self.session.is_none() && !self.session_failed && self.sim.is_none() {
-            match frames::Session::start() {
-                Ok(s) => self.session = Some(s),
-                Err(e) => {
-                    self.session_failed = true;
-                    log(&format!("frame events: {e}"));
+            seen.push(pid);
+            let path = minitoring_win::process_path(pid);
+            if self.kind_of(&path) == Kind::Game {
+                if let Some(w) = window_of(&open, pid) {
+                    self.attach(pid, w, &path, Frames::default());
                 }
             }
         }
     }
-    /// Once a second, for a program that neither its path nor Windows could place: full screen with a
-    /// steady stream of frames for a few seconds is a game.
-    fn watch_unknown(&mut self) {
-        if self.kind != Kind::Unknown {
+    fn attach(&mut self, pid: u32, window: HWND, path: &str, frames: Frames) {
+        if let Some(g) = self.games.iter_mut().find(|g| g.pid == pid) {
+            // not to a small dialog of the game while its main window is there
+            if g.window != window && (overlay_win::inside_window(window).is_some() || is_gone(g.window)) {
+                g.window = window;
+            }
             return;
         }
-        self.ticks += 1;
-        if self.ticks.is_multiple_of(10) {
-            self.identify(); // Windows may have recognised it by now
+        match Monitor::new(pid, window, path, frames) {
+            Ok(m) => self.games.push(m),
+            Err(e) => log(&format!("overlay window: {e}")),
         }
-        let candidate = self.may_be_game();
-        let steady = now() - self.last_frame < 1.5 && self.last_frame - self.run_start > 4.0;
-        if self.kind == Kind::Unknown && candidate && steady && self.stats.fps(self.last_frame).is_some_and(|f| f >= 20) {
+    }
+    /// Lets go of games that were closed and finds the new window of one that replaced it.
+    fn check_windows(&mut self) {
+        if !self.games.iter().any(|g| is_gone(g.window)) {
+            return;
+        }
+        let open = minitoring_win::open_windows();
+        self.games.retain_mut(|g| {
+            if is_gone(g.window) {
+                match window_of(&open, g.pid) {
+                    Some(w) => g.window = w,
+                    None => return minitoring_win::process_path(g.pid) == g.path,
+                }
+            }
+            true
+        });
+        if self.kind == Kind::Game && !self.games.iter().any(|g| g.pid == self.pid) {
+            self.kind = Kind::App; // it was closed, and nothing else has become active yet
+        }
+    }
+
+    /// Looks at which program is active now.
+    fn retarget(&mut self) {
+        if let Some((window, pid)) = active() {
+            self.window = window;
+            if pid != self.pid {
+                self.pid = pid;
+                self.path = minitoring_win::process_path(pid);
+                self.kind = self.kind_of(&self.path);
+                self.candidate = None;
+                if !games::is_system(&self.path) && !self.path.is_empty() {
+                    self.last_app = self.path.clone();
+                }
+            }
+            if self.kind == Kind::Game {
+                self.attach(pid, window, &self.path.clone(), Frames::default());
+            }
+            self.watch_unknown();
+        }
+        self.refresh(true);
+    }
+    fn kind_of(&self, path: &str) -> Kind {
+        match minitoring_win::classify(path, &self.cfg.apps) {
+            Kind::Unknown => games::by_path(path, &self.learned),
+            k => k,
+        }
+    }
+    /// For a program that neither its path nor Windows could place: full screen with a steady stream of
+    /// frames for a few seconds is a game.
+    fn watch_unknown(&mut self) {
+        if self.kind != Kind::Unknown || !minitoring_win::is_fullscreen(self.window) {
+            self.candidate = None;
+        } else if self.candidate.get_or_insert_default().steady() {
             self.kind = Kind::Game;
             games::set_rule(&mut self.learned, &self.path, true);
+            let frames = self.candidate.take().unwrap_or_default();
+            self.attach(self.pid, self.window, &self.path.clone(), frames);
         }
-        self.count_frames(candidate);
     }
-    fn in_game(&self) -> bool {
-        self.kind == Kind::Game
-    }
-    fn area(&self) -> overlay_win::Area {
-        if self.in_game() {
-            if let Some(a) = overlay_win::inside_window(self.window) {
-                return a;
+
+    /// Puts every overlay where it belongs, with the latest readings. `raise`: the active window has changed.
+    fn refresh(&mut self, raise: bool) {
+        let mut in_sight = false;
+        for g in &mut self.games {
+            let active = g.pid == self.pid;
+            if let Some(area) = area_of(g.window, active) {
+                g.update(&self.cfg, &self.readings, &area, &mut self.device);
+                g.stack(active, raise);
+                g.show(true, &mut self.device);
+                in_sight |= g.in_sight();
+            } else {
+                g.show(false, &mut self.device);
             }
         }
-        overlay_win::primary_screen()
+        // one is enough: next to a game that can be seen the desktop doesn't need its own
+        let desktop = self.cfg.on_desktop && self.kind != Kind::Game && !in_sight;
+        if desktop {
+            self.desktop.update(&self.cfg, &self.readings, &overlay_win::primary_screen(), &mut self.device);
+            self.desktop.stack(true, raise);
+        }
+        self.desktop.show(desktop, &mut self.device);
+        self.listen();
     }
-    /// Moves the overlay to where it belongs now, without drawing it again.
+    /// Starts or stops listening to frame events: only games on screen and programs that may be one are
+    /// counted. Without any, nothing is listened to at all.
+    fn listen(&mut self) {
+        let mut pids: Vec<u32> = self.games.iter().filter(|g| g.shown).map(|g| g.pid).collect();
+        pids.extend(self.candidate.is_some().then_some(self.pid));
+        let on = self.cfg.visible && self.metrics().needs_frames() && !pids.is_empty();
+        frames::set_targets(&pids);
+        if !on {
+            self.session = None;
+            self.session_wait = 0.0;
+        } else if self.session.is_none() && now() >= self.session_wait && self.sim.is_none() {
+            match frames::Session::start() {
+                Ok(s) => self.session = Some(s),
+                Err(e) => {
+                    self.session_wait = now() + 60.0;
+                    let e = e.to_string();
+                    if self.session_error != e {
+                        log(&format!("frame events: {e}"));
+                        self.session_error = e;
+                    }
+                }
+            }
+        }
+        // on the desktop only made-up frames move the graph
+        let graph = self.games.iter().chain(self.sim.is_some().then_some(&self.desktop)).any(|m| m.shown && m.has_graph());
+        if self.graph_on != graph {
+            self.graph_on = graph;
+            unsafe {
+                if graph {
+                    SetTimer(Some(self.main), GRAPH, 100, None);
+                } else {
+                    let _ = KillTimer(Some(self.main), GRAPH);
+                }
+            }
+        }
+    }
+    /// The game windows were moved.
     fn follow(&mut self) {
-        let at = self.area().origin(self.cfg.place, self.size.0);
-        if at != self.overlay.at {
-            self.overlay.move_to(at);
-            if let Some((g, r)) = &self.graph {
-                g.place(at, *r);
+        if !exists(self.dragged) {
+            let _ = unsafe { KillTimer(Some(self.main), FOLLOW) };
+        }
+        for g in self.games.iter_mut().filter(|g| g.shown) {
+            if let Some(area) = area_of(g.window, g.pid == self.pid) {
+                g.follow(&self.cfg, &area);
             }
         }
     }
 
-    /// Moves new frames into the statistics and the graph.
+    /// Moves new frames into the statistics and the graphs.
     fn collect(&mut self) {
         if let Some(s) = &mut self.sim {
             self.queue.clear();
@@ -278,111 +382,49 @@ impl App {
                 s.seed = s.seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 let slow = if s.seed >> 22 == 7 { 2.4 } else { 1.0 };
                 s.t += (0.9 + 0.2 * (s.seed >> 16 & 255) as f64 / 255.0) * slow / s.fps;
-                self.queue.push((2, s.t));
+                self.queue.push(Frame { pid: frames::ANY, source: 2, t: s.t });
             }
+            self.desktop.collect(&self.queue, &mut self.device);
         } else if let Some(s) = &self.session {
-            s.flush();
+            if !s.flush() {
+                // ended from outside, for example by the copy of another person on this computer
+                (self.session, self.session_wait) = (None, now() + 10.0);
+            }
             frames::drain(&mut self.queue);
         } else {
             return;
         }
-        // a game can own several swap chains: follow the busiest one, and the kernel's count only without any
-        let mut counts: Vec<(u64, usize)> = Vec::new();
-        for (k, _) in &self.queue {
-            match counts.iter_mut().find(|c| c.0 == *k) {
-                Some(c) => c.1 += 1,
-                None => counts.push((*k, 1)),
-            }
+        for g in &mut self.games {
+            g.collect(&self.queue, &mut self.device);
         }
-        if let Some(best) = counts.iter().max_by_key(|c| (c.0 != frames::KERNEL, c.1, c.0 == self.source)) {
-            let current = counts.iter().find(|c| c.0 == self.source).map_or(0, |c| c.1);
-            let upgrade = self.source == frames::KERNEL && best.0 != frames::KERNEL;
-            let idle = now() - self.last_frame > 1.0;
-            if best.0 != self.source
-                && (upgrade || (current == 0 && idle) || (current > 0 && best.1 > current * 2 && best.0 != frames::KERNEL))
-            {
-                self.source = best.0;
-                self.stats.reset();
-            }
-        }
-        let mut rescaled = false;
-        for i in 0..self.queue.len() {
-            let (k, t) = self.queue[i];
-            if k == self.source {
-                let ms = self.stats.push(t);
-                if t - self.last_frame > 0.5 {
-                    self.run_start = t;
-                }
-                self.last_frame = t;
-                if let Some((g, _)) = &mut self.graph {
-                    rescaled |= g.graph.push(t, ms);
-                }
-            }
-        }
-        if let Some((g, _)) = &mut self.graph {
-            if let Err(e) = g.advance(rescaled) {
-                log(&format!("graph: {e}"));
-                (self.graph, self.device) = (None, None);
-                self.scene = None;
-            }
+        if let Some(f) = &mut self.candidate {
+            f.take(&self.queue, self.pid, |_, _| {});
         }
     }
 
     fn tick(&mut self) {
         self.collect();
-        let m = self.metrics();
-        // events come in batches, so "now" for the statistics is the newest frame
+        self.check_windows();
+        // Windows tells about every change, but a store app may get its real process only later
+        if active().is_some_and(|a| a != (self.window, self.pid)) {
+            self.retarget();
+        } else if self.kind == Kind::Game && exists(self.window) {
+            self.attach(self.pid, self.window, &self.path.clone(), Frames::default());
+        }
+        self.ticks += 1;
+        if self.kind == Kind::Unknown && self.ticks.is_multiple_of(10) {
+            self.kind = self.kind_of(&self.path); // Windows may have recognised it by now
+            if self.kind == Kind::Game {
+                let frames = self.candidate.take().unwrap_or_default();
+                self.attach(self.pid, self.window, &self.path.clone(), frames);
+            }
+        }
         self.watch_unknown();
-        let playing = self.in_game() && now() - self.last_frame < 2.5;
-        if !self.cfg.on_desktop && !self.in_game() {
-            return self.show(false);
+        if self.cfg.on_desktop || self.games.iter().any(|g| area_of(g.window, g.pid == self.pid).is_some()) {
+            let m = self.metrics();
+            self.readings = self.sensors.as_mut().map(|s| s.read(&m)).unwrap_or_default();
         }
-        let mut r = self.sensors.as_mut().map(|s| s.read(&m)).unwrap_or_default();
-        if playing {
-            r.fps = self.stats.fps(self.last_frame);
-            r.frame_time = r.fps.map(|f| 1000.0 / f as f32);
-            r.low01 = m.low01.then(|| self.stats.low(0.001)).flatten();
-            r.low1 = m.low1.then(|| self.stats.low(0.01)).flatten();
-        }
-        self.room.update(&r, now());
-        let area = self.area();
-        let scene = Scene::new(&self.cfg, &r, &self.room, area.scale);
-        if self.scene.as_ref() != Some(&scene) {
-            let p = scene.draw();
-            self.size = (p.canvas.w as i32, p.canvas.h as i32);
-            let at = area.origin(self.cfg.place, self.size.0);
-            if let Err(e) = self.overlay.show_picture(&p.canvas, at) {
-                log(&format!("draw: {e}"));
-            }
-            self.scene = Some(scene);
-            match (p.graph, &self.graph) {
-                (Some(r), Some((g, old))) if (r.w, r.h) == (old.w, old.h) => {
-                    g.place(at, r);
-                    self.graph.as_mut().unwrap().1 = r;
-                }
-                (Some(r), _) => {
-                    self.graph = None;
-                    let scale = area.scale * self.cfg.font_px as f32 / 13.0;
-                    let device = self.device.take().map_or_else(graph_win::Device::new, Ok);
-                    self.device = device.as_ref().ok().cloned();
-                    match device.and_then(|d| GraphWindow::new(d, self.overlay.hwnd, at, r, scale)) {
-                        Ok(g) => {
-                            g.set_visible(self.shown);
-                            self.graph = Some((g, r));
-                        }
-                        Err(e) => {
-                            self.device = None;
-                            log(&format!("graph window: {e}"));
-                        }
-                    }
-                    self.graph_timer();
-                }
-                (None, _) => self.graph = None,
-            }
-        } else {
-            self.follow();
-        }
-        self.show(true);
+        self.refresh(false);
     }
 
     fn save(&self) {
@@ -396,8 +438,9 @@ impl App {
             tray::Command::View(v) => (self.cfg.view, self.cfg.visible) = (v, true),
             tray::Command::Place(p) => (self.cfg.place, self.cfg.visible) = (p, true),
             tray::Command::ToggleGame => {
-                let game = minitoring_win::classify(&self.last_app, &self.cfg.apps) == Kind::Game;
+                let game = self.kind_of(&self.last_app) == Kind::Game;
                 games::set_rule(&mut self.cfg.apps, &self.last_app, !game);
+                self.searched = false;
             }
             tray::Command::Settings => return self.open_settings(),
             tray::Command::Quit => {
@@ -409,15 +452,14 @@ impl App {
         self.apply();
     }
     fn open_settings(&self) {
-        unsafe {
-            if let Ok(h) = FindWindowW(None, PCWSTR(wide(ipc::SETTINGS_TITLE).as_ptr())) {
-                let _ = ShowWindow(h, SW_RESTORE);
+        if let Some(h) = settings_window() {
+            unsafe {
+                let _ = ShowWindowAsync(h, SW_RESTORE); // doesn't wait for a window that hangs
                 let _ = SetForegroundWindow(h);
-                return;
             }
+            return;
         }
-        let exe = std::env::current_exe().unwrap_or_default().with_file_name("minitoring-settings.exe");
-        if let Err(e) = std::process::Command::new(&exe).spawn() {
+        if let Err(e) = std::process::Command::new(program_dir().join(SETTINGS_EXE)).spawn() {
             log(&format!("settings window: {e}"));
         }
     }
@@ -428,9 +470,10 @@ impl App {
                 log(&format!("autostart: {e}"));
             }
         }
+        self.searched = false;
         self.apply();
     }
-    fn register_keys(&self, on: bool) {
+    fn register_keys(&mut self, on: bool) {
         let k = &self.cfg.hotkeys;
         let mut busy = Vec::new();
         for (id, hk) in [(1, k.toggle), (2, k.next_view), (3, k.next_place)] {
@@ -441,13 +484,63 @@ impl App {
                 }
             }
         }
-        if !busy.is_empty() {
+        // said once, not again with every change of the settings
+        if on && std::mem::replace(&mut self.busy_keys, busy.clone()) != busy && !busy.is_empty() {
             log(&format!("hotkeys taken: {}", busy.join(", ")));
             tray::balloon(
                 self.main,
+                true,
                 "Hotkey is taken",
                 &format!("{} is used by another program. Pick a different key in the settings.", busy.join(", ")),
             );
+        }
+    }
+}
+
+impl App {
+    /// Once a day lets the settings program look for a new version. If there is one, its installer closes
+    /// this program and starts the new one.
+    fn keep_updated(&self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let due = self.cfg.auto_update && update::State::load(&data_dir()).is_due(now) && update::is_installed(&program_dir());
+        if !due || self.is_busy() {
+            return;
+        }
+        if let Err(e) = std::process::Command::new(program_dir().join(SETTINGS_EXE)).arg(update::ARG).spawn() {
+            log(&format!("update: {e}"));
+        }
+    }
+    /// An update by itself would be in the way now: a game or the settings window is open.
+    fn is_busy(&self) -> bool {
+        let is_game = |h: HWND| self.kind_of(&minitoring_win::process_path(process_of(h))) == Kind::Game;
+        settings_window().is_some() || !self.games.is_empty() || minitoring_win::open_windows().into_iter().any(is_game)
+    }
+    /// After a start: says how the last update went, if there was one.
+    fn report_update(&self) {
+        let mut state = update::State::load(&data_dir());
+        let before = state.clone();
+        match state.outcome(update::Version::current()) {
+            update::Outcome::Updated => tray::balloon(
+                self.main,
+                false,
+                "Minitoring was updated",
+                &format!("This is version {}. What's new: github.com/Perchusha/minitoring/releases", update::Version::current()),
+            ),
+            update::Outcome::Failed(v) => {
+                log(&format!("update to {v} failed, see update.log next to the program"));
+                tray::balloon(
+                    self.main,
+                    true,
+                    "The update didn't work",
+                    &format!("Version {v} could not be installed. You can try again in the settings."),
+                );
+            }
+            update::Outcome::Nothing => {}
+        }
+        if state != before {
+            if let Err(e) = state.save(&data_dir()) {
+                log(&format!("update: {e}"));
+            }
         }
     }
 }
@@ -465,11 +558,20 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i3
 }
 unsafe extern "system" fn on_drag(_: HWINEVENTHOOK, event: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
     with(|a| {
-        if h == a.window && a.shown && event == EVENT_SYSTEM_MOVESIZESTART {
+        if event == EVENT_SYSTEM_MOVESIZESTART && a.games.iter().any(|g| g.window == h && g.shown) {
+            a.dragged = h;
             SetTimer(Some(a.main), FOLLOW, 10, None);
         } else {
             let _ = KillTimer(Some(a.main), FOLLOW);
             a.follow();
+        }
+    });
+}
+
+unsafe extern "system" fn on_minimize(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+    with(|a| {
+        if a.games.iter().any(|g| g.window == h) {
+            a.refresh(false);
         }
     });
 }
@@ -480,6 +582,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER if wp.0 == TICK => drop(with(|a| a.tick())),
         WM_TIMER if wp.0 == GRAPH => drop(with(|a| a.collect())),
         WM_TIMER if wp.0 == FOLLOW => drop(with(|a| a.follow())),
+        WM_TIMER if wp.0 == TRAY => drop(with(|a| a.update_tray())),
+        WM_TIMER if wp.0 == UPDATE => {
+            SetTimer(Some(h), UPDATE, 10 * 60_000, None); // the first time comes sooner
+            let _ = std::fs::remove_file(program_dir().join(update::INSTALLER)); // left over from the last update
+            with(|a| a.keep_updated());
+        }
         WM_TIMER if wp.0 == KEYS_BACK => {
             let _ = KillTimer(Some(h), KEYS_BACK);
             with(|a| a.register_keys(true));
@@ -499,9 +607,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_RBUTTONUP => {
                 // the menu runs its own message loop, so the settings are copied and the app is not held
                 let app = |a: &App| {
-                    (!a.last_app.is_empty()).then(|| {
-                        (games::file_name(&a.last_app).to_string(), minitoring_win::classify(&a.last_app, &a.cfg.apps) == Kind::Game)
-                    })
+                    (!a.last_app.is_empty()).then(|| (games::file_name(&a.last_app).to_string(), a.kind_of(&a.last_app) == Kind::Game))
                 };
                 if let Some((cfg, app)) = with(|a| (a.cfg.clone(), app(a))) {
                     if let Some(c) = tray::menu(h, &cfg, app) {
@@ -520,14 +626,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             }
         }
-        WM_DISPLAYCHANGE | WM_DPICHANGED => drop(with(|a| {
-            a.scene = None;
-            a.graph = None;
-        })),
-        WM_ENDSESSION if wp.0 != 0 => drop(APP.with(|a| a.take())),
+        WM_DISPLAYCHANGE | WM_DPICHANGED => drop(with(|a| a.monitors().for_each(Monitor::drop_graph))),
+        WM_ENDSESSION if wp.0 != 0 => drop(take_app()),
         WM_DESTROY => {
             tray::remove(h);
-            drop(APP.with(|a| a.take()));
+            drop(take_app());
             PostQuitMessage(0);
         }
         _ if msg == m.reload => drop(with(|a| {
@@ -542,8 +645,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let _ = KillTimer(Some(h), KEYS_BACK);
             }
         }
+        _ if msg == m.is_busy => return LRESULT(with(|a| a.is_busy()).unwrap_or(true) as isize),
         _ if msg == m.quit => drop(DestroyWindow(h)),
-        _ if msg == m.taskbar => drop(with(|a| tray::update(h, a.cfg.visible, &a.cfg.hotkeys.toggle.to_string()))),
+        _ if msg == m.taskbar => drop(with(|a| a.update_tray())),
         _ => return DefWindowProcW(h, msg, wp, lp),
     }
     LRESULT(0)
@@ -587,9 +691,7 @@ fn quit_running() {
 }
 
 fn main() {
-    unsafe {
-        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
-    }
+    minitoring_win::system::harden();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
     adopt_old_settings();
@@ -613,11 +715,15 @@ fn main() {
             let _ = PostMessageW(Some(h), RUN, WPARAM(encode(tray::Command::Settings)), LPARAM(0));
             return;
         }
-        if !task::elevated() && !has("--no-elevate") {
+        let elevated = task::elevated();
+        if !elevated && !has("--no-elevate") && !has(task::FROM_TASK) {
             task::relaunch_elevated();
             return;
         }
         log_start();
+        if !elevated {
+            log("no administrator rights: no FPS and no CPU temperature");
+        }
         tray::allow_dark_menu();
         overlay_win::register_class();
         let class = wide(ipc::MAIN_CLASS);
@@ -657,47 +763,52 @@ fn main() {
             main,
             cfg,
             file: path,
-            overlay: OverlayWindow::new().expect("overlay window"),
-            graph: None,
+            games: Vec::new(),
+            desktop: Monitor::new(0, HWND::default(), "", Frames::default()).expect("overlay window"),
             device: None,
-            scene: None,
-            room: Room::default(),
+            readings: Readings::default(),
             sensors: None,
             session: None,
-            session_failed: false,
-            stats: FrameStats::default(),
-            last_frame: 0.0,
-            run_start: 0.0,
+            session_wait: 0.0,
+            session_error: String::new(),
+            busy_keys: Vec::new(),
+            dragged: HWND::default(),
             window: HWND::default(),
+            pid: 0,
             kind: Kind::App,
             path: String::new(),
+            candidate: None,
             last_app: String::new(),
             learned: Vec::new(),
+            searched: false,
             ticks: 0,
-            size: (0, 0),
-            pid: 0,
-            source: 0,
             queue: Vec::new(),
-            shown: false,
+            graph_on: false,
             sim,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
+        // before the first look at the windows, so that no change is missed
+        let hook =
+            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let drag = SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, None, Some(on_drag), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let minimize =
+            SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(on_minimize), 0, 0, WINEVENT_OUTOFCONTEXT);
         with(|a| {
             a.apply();
             a.register_keys(true);
+            a.report_update();
             if first_run {
                 a.save();
                 a.open_settings();
             }
         });
-        let hook =
-            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
-        let drag = SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, None, Some(on_drag), 0, 0, WINEVENT_OUTOFCONTEXT);
+        SetTimer(Some(main), UPDATE, 2 * 60_000, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);
         }
         let _ = UnhookWinEvent(hook);
         let _ = UnhookWinEvent(drag);
+        let _ = UnhookWinEvent(minimize);
     }
 }

@@ -1,27 +1,38 @@
 //! The few places where the settings window talks to Windows and to the running overlay.
 use minitoring_core::{hotkey::*, ipc};
-use std::path::PathBuf;
+pub use minitoring_win::system::{data_dir, harden, program_dir, test_dir};
+use std::{io::Write, path::PathBuf};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
-use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-fn wide(s: &str) -> Vec<u16> {
+pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-pub fn safe_dll_search() {
-    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
-}
 pub fn config_path() -> PathBuf {
-    let base = std::env::var_os("MINITORING_DIR").map(PathBuf::from);
-    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(ipc::APP_DIR)).join(ipc::CONFIG_FILE)
+    data_dir().join(ipc::CONFIG_FILE)
+}
+/// Adds a line to the log of the overlay.
+pub fn log(s: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(data_dir().join("log.txt")) {
+        let _ = writeln!(f, "{s}");
+    }
 }
 fn post(name: &str, wp: usize) {
     unsafe {
         if let Ok(h) = FindWindowW(PCWSTR(wide(ipc::MAIN_CLASS).as_ptr()), None) {
             let _ = PostMessageW(Some(h), RegisterWindowMessageW(PCWSTR(wide(name).as_ptr())), WPARAM(wp), LPARAM(0));
         }
+    }
+}
+/// Is a game or the settings window open? The overlay knows; without it nothing is in the way.
+pub fn overlay_is_busy() -> bool {
+    unsafe {
+        let Ok(h) = FindWindowW(PCWSTR(wide(ipc::MAIN_CLASS).as_ptr()), None) else { return false };
+        let (msg, mut busy) = (RegisterWindowMessageW(PCWSTR(wide(ipc::MSG_IS_BUSY).as_ptr())), 0);
+        let answered = SendMessageTimeoutW(h, msg, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 5000, Some(&mut busy)).0 != 0;
+        !answered || busy != 0
     }
 }
 pub fn tell_reload() {

@@ -128,6 +128,8 @@ pub struct Config {
     /// Also show the overlay when the active window is not a game.
     pub on_desktop: bool,
     pub autostart: bool,
+    /// Look for a new version once a day and install it while no game is open.
+    pub auto_update: bool,
     pub welcomed: bool,
     pub hotkeys: Hotkeys,
     pub views: Views,
@@ -144,6 +146,7 @@ impl Default for Config {
             opacity: 80,
             on_desktop: true,
             autostart: true,
+            auto_update: true,
             welcomed: false,
             hotkeys: Hotkeys::default(),
             views: Views::default(),
@@ -174,10 +177,19 @@ impl Config {
     }
     /// A missing file gives the defaults; a damaged one is kept beside as `.bad`, never silently lost.
     pub fn load(path: &Path) -> Self {
-        let Ok(text) = fs::read_to_string(path) else { return Self::default() };
-        match toml::from_str::<Config>(&text) {
-            Ok(c) => c.sane(),
-            Err(_) => {
+        let mut data = fs::read(path);
+        for _ in 0..10 {
+            match &data {
+                // the other program or an antivirus has it open for a moment
+                Err(e) if e.kind() != io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(20)),
+                _ => break,
+            }
+            data = fs::read(path);
+        }
+        let Ok(data) = data else { return Self::default() };
+        match std::str::from_utf8(&data).ok().and_then(|s| toml::from_str::<Config>(s).ok()) {
+            Some(c) => c.sane(),
+            None => {
                 let _ = fs::copy(path, path.with_extension("toml.bad"));
                 Self { welcomed: true, ..Self::default() }
             }
@@ -225,6 +237,10 @@ mod tests {
         fs::write(&p, "view = [[[").unwrap();
         assert_eq!(Config::load(&p).view, View::Minimal);
         assert!(d.join("config.toml.bad").exists());
+        let old_editor = b"font_px = 12 # \xE8\xE3\xF0\xFB"; // not UTF-8
+        fs::write(&p, old_editor).unwrap();
+        assert_eq!(Config::load(&p).font_px, 13);
+        assert_eq!(fs::read(d.join("config.toml.bad")).unwrap(), old_editor);
         fs::remove_dir_all(d).unwrap();
     }
 }

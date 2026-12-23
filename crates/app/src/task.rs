@@ -10,6 +10,8 @@ use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken, CRE
 use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
 const NAME: &str = "Minitoring";
+/// Started by the task: if there are no administrator rights now, the task can't give them either.
+pub const FROM_TASK: &str = "--from-task";
 
 fn token<T>(f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
     unsafe {
@@ -39,19 +41,23 @@ fn user_sid() -> Option<String> {
         r
     })
 }
-fn schtasks(args: &[&str]) -> bool {
-    let exe = format!("{}\\System32\\schtasks.exe", std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()));
-    Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW.0).output().is_ok_and(|o| o.status.success())
+/// What it printed, if it worked.
+fn schtasks(args: &[&str]) -> Option<String> {
+    let exe = minitoring_win::system::system_dir().join("schtasks.exe");
+    let o = Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// `autostart` only switches the "at log on" trigger; the task itself stays for the shortcut.
 pub fn install(autostart: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     // Not in the shared temporary folder: another program could swap the file before Windows reads it,
     // and get its own command started with administrator rights.
     let file = exe.with_file_name("task.xml");
-    let (exe, sid) = (esc(&exe.to_string_lossy()), user_sid().ok_or("no user id")?);
+    let (exe, sid) = (escape(&exe.to_string_lossy()), user_sid().ok_or("no user id")?);
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -59,27 +65,47 @@ pub fn install(autostart: bool) -> Result<(), String> {
   <Triggers><LogonTrigger><Enabled>{autostart}</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>5</Priority></Settings>
-  <Actions Context="Author"><Exec><Command>{exe}</Command></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>{FROM_TASK}</Arguments></Exec></Actions>
 </Task>"#
     );
     let bytes: Vec<u8> = [0xFEFFu16].into_iter().chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
     std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-    let ok = schtasks(&["/Create", "/F", "/TN", NAME, "/XML", &file.to_string_lossy()]);
+    let ok = schtasks(&["/Create", "/F", "/TN", NAME, "/XML", &file.to_string_lossy()]).is_some();
     let _ = std::fs::remove_file(&file);
     ok.then_some(()).ok_or("schtasks failed".into())
 }
 pub fn remove() -> bool {
-    schtasks(&["/Delete", "/F", "/TN", NAME])
+    schtasks(&["/Delete", "/F", "/TN", NAME]).is_some()
 }
 pub fn exists() -> bool {
-    schtasks(&["/Query", "/TN", NAME])
+    schtasks(&["/Query", "/TN", NAME]).is_some()
+}
+/// The task may belong to an installed copy while this one was built from the source.
+fn starts(exe: &str) -> bool {
+    schtasks(&["/Query", "/TN", NAME, "/XML"]).is_some_and(|xml| names_program(&xml, exe))
+}
+fn names_program(xml: &str, exe: &str) -> bool {
+    xml.to_lowercase().contains(&format!("<command>{}</command>", escape(exe).to_lowercase()))
 }
 /// Starts the program again with the rights it needs.
 pub fn relaunch_elevated() -> bool {
-    if schtasks(&["/Run", "/TN", NAME]) {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let exe = exe.to_string_lossy();
+    if starts(&exe) && schtasks(&["/Run", "/TN", NAME]).is_some() {
         return true;
     }
-    let Ok(exe) = std::env::current_exe() else { return false };
-    let exe = wide(&exe.to_string_lossy());
+    let exe = wide(&exe);
     unsafe { ShellExecuteW(None, w!("runas"), PCWSTR(exe.as_ptr()), None, None, SW_SHOWNORMAL).0 as usize > 32 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn task_of_another_copy_is_told_apart() {
+        let xml = r"<Exec><Command>C:\Program Files\Minitoring\minitoring.exe</Command><Arguments>--from-task</Arguments></Exec>";
+        assert!(names_program(xml, r"c:\program files\Minitoring\Minitoring.exe"));
+        assert!(!names_program(xml, r"D:\Projects\Minitoring\target\release\minitoring.exe"));
+        assert!(names_program(r"<Command>D:\A &amp; B\minitoring.exe</Command>", r"D:\A & B\minitoring.exe"));
+    }
 }
