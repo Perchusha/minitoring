@@ -40,6 +40,9 @@ pub fn log_start() {
     let _ = fs::write(data_dir().join("log.txt"), format!("Minitoring {}\n", env!("CARGO_PKG_VERSION")));
 }
 pub fn log(s: &str) {
+    if cfg!(test) {
+        return println!("{s}"); // not into the log of the installed copy
+    }
     if let Ok(mut f) = fs::OpenOptions::new().append(true).open(data_dir().join("log.txt")) {
         let _ = writeln!(f, "{s}");
     }
