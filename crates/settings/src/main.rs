@@ -441,9 +441,11 @@ impl Window {
     fn first_run(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("Minitoring is ready").font(bold(20.0)).color(TEXT));
         ui.label(
-            RichText::new("Choose how the overlay looks. You can change all of this later: click the icon next to the clock.")
-                .font(font(14.0))
-                .color(MUTED),
+            RichText::new(
+                "The overlay appears when you open a game. Choose how it looks. To change this later, click the icon next to the clock.",
+            )
+            .font(font(14.0))
+            .color(MUTED),
         );
         ui.add_space(12.0);
         self.view_choice(ui);
