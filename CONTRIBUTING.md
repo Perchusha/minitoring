@@ -39,7 +39,7 @@ MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
 | `crates/app` | The overlay: windows, sensors, frame events, tray |
 | `crates/settings` | The settings window, a separate program so that it takes no memory when closed |
 | `installer` | The Inno Setup script |
-| `crates/linux` | The overlay for SteamOS: window, sensors, frame times |
+| `crates/linux` | The overlay for SteamOS: window, sensors, frame times, tray |
 | `steamos` | The installer for SteamOS, and the same look as presets for MangoHud |
 
 ## Before a pull request
