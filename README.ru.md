@@ -85,7 +85,21 @@ gh attestation verify Minitoring-Setup-<version>.exe --repo Perchusha/minitoring
 
 ## SteamOS
 
-В SteamOS уже есть свой оверлей, MangoHud. Файл [`steamos/presets.conf`](steamos/presets.conf) делает его похожим на Minitoring: скопируй его в `~/.config/MangoHud/`. На настоящем устройстве он ещё не проверен.
+Есть ранняя версия для SteamOS, для игрового режима и рабочего стола. Виды те же три, и в игру здесь тоже ничего не загружается: сколько занял каждый кадр, сообщают gamescope и X. Права root не нужны. Пока её надо собрать самому, как написано в [CONTRIBUTING.md](CONTRIBUTING.md), а затем запустить:
+
+```bash
+./steamos/install.sh
+```
+
+После этого она стартует вместе со SteamOS. Убрать её можно командой `./steamos/install.sh --remove`.
+
+- Клавиши те же. Без клавиатуры или на рабочем столе, когда активна программа на Wayland, работают команды `minitoring-linux toggle`, `view` и `place`.
+- Окна настроек пока нет: правь `~/.config/minitoring/config.toml`, изменения действуют сразу.
+- На рабочем столе FPS считается у игр, которые работают через X, а это всё, что запускает Proton. Оверлей один и следует за активной игрой.
+- В игровом режиме FPS не бывает выше, чем показывает экран.
+- Потребление процессора в SteamOS доступно только root, поэтому вместо него прочерк. Из видеокарт пока только AMD.
+
+Если тебе ближе MangoHud, файл [`steamos/presets.conf`](steamos/presets.conf) делает его похожим на Minitoring: скопируй его в `~/.config/MangoHud/`.
 
 ## Участие и лицензия
 

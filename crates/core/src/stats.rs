@@ -32,11 +32,15 @@ impl FrameStats {
             return None;
         }
         let ms = (dt * 1000.0) as f32;
+        self.add(t, ms);
+        Some(ms)
+    }
+    /// A frame whose frame time is already known, so that it doesn't matter if some before it were not seen.
+    pub fn add(&mut self, t: f64, ms: f32) {
         self.frames.push_back((t, ms));
         while self.frames.front().is_some_and(|f| f.0 < t - HISTORY_S) {
             self.frames.pop_front();
         }
-        Some(ms)
     }
     /// Average over the last second before `now`.
     pub fn fps(&self, now: f64) -> Option<u32> {

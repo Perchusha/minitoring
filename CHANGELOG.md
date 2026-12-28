@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **An early version for SteamOS**, for game mode and the desktop: the same three views, without root and without anything loaded into the game.
+
 ## 0.3.0 - 2026-12-23
 
 - **Minitoring updates itself.** Once a day it looks for a new release on GitHub and installs it while no game is open. The settings have a switch for this and a button to check right away. Updates are signed, and nothing else is installed.

@@ -20,6 +20,14 @@ target\release\minitoring.exe --no-elevate --sim 144
 
 Close an installed copy first, only one runs at a time. Set `MINITORING_DIR` to keep the test settings away from your own.
 
+On Linux you need Rust and a C compiler as the linker:
+
+```bash
+cargo test -p minitoring-core -p minitoring-linux
+cargo build --release -p minitoring-linux
+MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
+```
+
 ## Where things are
 
 | Folder | What it holds |
@@ -29,7 +37,8 @@ Close an installed copy first, only one runs at a time. Set `MINITORING_DIR` to 
 | `crates/app` | The overlay: windows, sensors, frame events, tray |
 | `crates/settings` | The settings window, a separate program so that it takes no memory when closed |
 | `installer` | The Inno Setup script |
-| `steamos` | The same look as presets for MangoHud |
+| `crates/linux` | The overlay for SteamOS: window, sensors, frame times |
+| `steamos` | The installer for SteamOS, and the same look as presets for MangoHud |
 
 ## Before a pull request
 
