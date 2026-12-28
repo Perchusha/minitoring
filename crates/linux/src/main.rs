@@ -10,6 +10,8 @@ mod gamescope;
 #[cfg(target_os = "linux")]
 mod sensors;
 #[cfg(target_os = "linux")]
+mod tray;
+#[cfg(target_os = "linux")]
 mod x11;
 
 #[cfg(target_os = "linux")]

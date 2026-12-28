@@ -4,12 +4,13 @@ use crate::{
     games,
     gamescope::Gamescope,
     sensors::Sensors,
+    tray::{Command, Tray},
     x11::{Action, Error, Frame, Keys, X},
 };
 use minitoring_core::{
     canvas::over,
     config::{Config, Place},
-    games::Kind,
+    games::{file_name, set_rule, Kind},
     graph::Graph,
     ipc,
     overlay::*,
@@ -103,6 +104,10 @@ struct App {
     /// By the window of the game, or its number in gamescope.
     frames: HashMap<u32, Frames>,
     kinds: HashMap<u32, (String, Kind)>,
+    /// The last active program and whether it counts as a game.
+    last_app: Option<(String, bool)>,
+    /// Only on the desktop.
+    tray: Option<Tray>,
     target: Option<Target>,
     scene: Option<Scene>,
     picture: Option<Picture>,
@@ -136,6 +141,8 @@ impl App {
             sensors,
             frames: HashMap::new(),
             kinds: HashMap::new(),
+            last_app: None,
+            tray: None,
             target: None,
             scene: None,
             picture: None,
@@ -145,6 +152,12 @@ impl App {
         };
         app.file_time = app.modified();
         app.take_keys()?;
+        if app.gamescope.is_none() {
+            match Tray::new(&app.cfg) {
+                Ok(t) => app.tray = Some(t),
+                Err(e) => eprintln!("minitoring: no icon next to the clock: {e}"),
+            }
+        }
         Ok(app)
     }
     fn modified(&self) -> Option<SystemTime> {
@@ -205,7 +218,8 @@ impl App {
             }
             self.kinds.insert(w, k);
         }
-        let kind = self.kinds[&w].1;
+        let (path, kind) = self.kinds[&w].clone();
+        self.last_app = (!path.is_empty()).then_some((path, kind == Kind::Game));
         if kind == Kind::App {
             return Ok(None);
         }
@@ -214,6 +228,9 @@ impl App {
         }
         let full = || self.x.monitors().is_ok_and(|m| m.contains(&area));
         let game = kind == Kind::Game || (full() && self.frames.get(&w).is_some_and(|f| f.steady(now())));
+        if let Some(a) = &mut self.last_app {
+            a.1 = game;
+        }
         Ok(game.then_some(area))
     }
 
@@ -332,6 +349,30 @@ impl App {
         }
     }
 
+    /// Does what was chosen in the menu. Returns false to quit.
+    fn obey(&mut self, c: Command) -> bool {
+        match c {
+            Command::Toggle => act(&mut self.cfg, Action::Toggle),
+            Command::View(v) => self.cfg.view = v,
+            Command::Place(p) => self.cfg.place = p,
+            Command::OnDesktop => self.cfg.on_desktop = !self.cfg.on_desktop,
+            Command::ToggleGame => {
+                if let Some((path, game)) = &mut self.last_app {
+                    *game = !*game;
+                    set_rule(&mut self.cfg.apps, path, *game);
+                    self.kinds.clear();
+                }
+            }
+            Command::Settings => match std::process::Command::new("xdg-open").arg(&self.file).spawn() {
+                // someone has to wait for it, or it stays around as a zombie
+                Ok(mut p) => drop(std::thread::spawn(move || p.wait())),
+                Err(e) => eprintln!("minitoring: xdg-open: {e}"),
+            },
+            Command::Quit => return false,
+        }
+        true
+    }
+
     fn run(&mut self) -> Result<(), Error> {
         let mut next_tick = now();
         let mut next_step = now();
@@ -346,17 +387,28 @@ impl App {
             for a in &actions {
                 act(&mut self.cfg, *a);
             }
-            if !actions.is_empty() {
+            let commands = self.tray.as_mut().map(|t| t.chosen()).unwrap_or_default();
+            for c in &commands {
+                if !self.obey(*c) {
+                    return Ok(());
+                }
+            }
+            let changed = !actions.is_empty() || !commands.is_empty();
+            if changed {
                 self.cfg.save(&self.file)?;
                 self.file_time = self.modified();
             }
-            if moved || !actions.is_empty() || now() >= next_tick {
+            if moved || changed || now() >= next_tick {
                 if now() >= next_tick {
                     self.tick()?;
                     next_tick = (next_tick + TICK_S).max(now());
                 } else {
                     self.retarget()?;
                     self.update()?;
+                }
+                if let Some(t) = &mut self.tray {
+                    let app = self.last_app.as_ref().map(|(path, game)| (file_name(path).to_string(), *game));
+                    t.update(&self.cfg, app);
                 }
             }
             let graph = self.target.is_some_and(|t| t.game != 0) && self.graph.is_some();
@@ -369,6 +421,7 @@ impl App {
             // frames from X can wait for the next step, everything else wakes this up
             let counting = self.x.is_counting();
             let mut fds: Vec<i32> = self.gamescope.iter().map(|g| g.fd()).chain(self.keys.iter().map(|k| k.fd())).collect();
+            fds.extend(self.tray.iter().map(|t| t.fd()));
             if !counting {
                 fds.push(self.x.fd());
             }
