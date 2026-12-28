@@ -144,7 +144,7 @@ impl Default for Config {
             place: Place::Left,
             font_px: 13,
             opacity: 80,
-            on_desktop: true,
+            on_desktop: false,
             autostart: true,
             auto_update: true,
             welcomed: false,
@@ -224,6 +224,16 @@ mod tests {
         crate::games::set_rule(&mut c.apps, r"D:\Игры\a.exe", true);
         c.save(&p).unwrap();
         assert_eq!(Config::load(&p), c);
+        fs::remove_dir_all(p.parent().unwrap()).unwrap();
+    }
+    #[test]
+    fn only_in_games_unless_chosen_otherwise() {
+        assert!(!Config::default().on_desktop);
+        // settings from when it was on by default have it written down
+        let p = dir("desktop").join("config.toml");
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "on_desktop = true\n").unwrap();
+        assert!(Config::load(&p).on_desktop);
         fs::remove_dir_all(p.parent().unwrap()).unwrap();
     }
     #[test]

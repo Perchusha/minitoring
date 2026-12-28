@@ -43,6 +43,8 @@ Click the tray icon for the settings: which readings each view shows, font size,
 
 ![The settings window](docs/settings.png)
 
+**The overlay appears only in games.** To see it on the desktop and in other programs too, turn on **Show on the desktop too, not only in games** on the last page of the settings.
+
 **Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. Every open game gets its own overlay, which stays inside the game's window and counts its FPS, also while you are in another program. Two games, two overlays. If Minitoring got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open.
 
 ## Updates
@@ -101,7 +103,7 @@ curl -fL https://github.com/Perchusha/minitoring/releases/latest/download/Minito
 It starts with SteamOS from then on. It doesn't update itself yet: run the same commands again for a new version. `./minitoring-steamos/install.sh --remove` takes it away. To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - The hotkeys are the same. Without a keyboard, or on the desktop while a Wayland program is active, use `~/.local/bin/minitoring-linux toggle`, `view` and `place`.
-- There is no settings window yet: edit `~/.config/minitoring/config.toml`, changes work at once.
+- There is no settings window yet: edit `~/.config/minitoring/config.toml`, changes work at once. `on_desktop = true` shows the overlay outside games too.
 - On the desktop, FPS is counted for games that run on X, which is what Proton uses. One overlay follows the active game.
 - In game mode the FPS can't be higher than what the screen shows.
 - Processor power needs root on SteamOS, so there is a dash instead. AMD graphics cards only for now.
