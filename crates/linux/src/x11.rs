@@ -21,10 +21,16 @@ pub type Error = Box<dyn std::error::Error>;
 
 x11rb::atom_manager! {
     pub Atoms: AtomsCookie {
+        // the overlay owns the first one, so that the settings window can find it
+        _MINITORING,
+        _MINITORING_PAUSE_KEYS,
+        _MINITORING_RELOAD,
         _NET_ACTIVE_WINDOW,
+        _NET_CLIENT_LIST,
         _NET_WM_NAME,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_NOTIFICATION,
+        _NET_WORKAREA,
         UTF8_STRING,
         GAMESCOPE_EXTERNAL_OVERLAY,
         GAMESCOPE_NO_FOCUS,
@@ -39,6 +45,13 @@ pub enum Action {
     Toggle,
     NextView,
     NextPlace,
+}
+
+/// What the settings window says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Message {
+    Reload,
+    PauseKeys(bool),
 }
 
 /// A frame that a window has shown, `t` in seconds on the monotonic clock.
@@ -62,6 +75,8 @@ pub struct X {
     area: Rect,
     /// Windows whose frames are counted: the event id and the game's top-level window.
     counted: HashMap<Window, (u32, Window)>,
+    /// Came in with the last events.
+    pub messages: Vec<Message>,
 }
 
 impl X {
@@ -100,6 +115,7 @@ impl X {
                 conn.change_property32(PropMode::REPLACE, overlay, a, AtomEnum::CARDINAL, &[1])?;
             }
         }
+        conn.set_selection_owner(overlay, atoms._MINITORING, x11rb::CURRENT_TIME)?;
         // clicks go through it
         let nothing = conn.generate_id()?;
         conn.xfixes_create_region(nothing, &[])?;
@@ -111,7 +127,7 @@ impl X {
         conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
         conn.sync()?;
         let area = Rect { x: 0, y: 0, w: 0, h: 0 };
-        Ok(Self { conn, root, atoms, overlay, gc, mapped: false, gamescope, area, counted: HashMap::new() })
+        Ok(Self { conn, root, atoms, overlay, gc, mapped: false, gamescope, area, counted: HashMap::new(), messages: Vec::new() })
     }
     pub fn fd(&self) -> i32 {
         self.conn.stream().as_raw_fd()
@@ -242,6 +258,10 @@ impl X {
                         frames.push(Frame { game: *game, source: e.window, t });
                     }
                 }
+                Event::ClientMessage(e) if e.type_ == self.atoms._MINITORING_RELOAD => self.messages.push(Message::Reload),
+                Event::ClientMessage(e) if e.type_ == self.atoms._MINITORING_PAUSE_KEYS => {
+                    self.messages.push(Message::PauseKeys(e.data.as_data32()[0] != 0));
+                }
                 Event::PropertyNotify(e) => {
                     let a = &self.atoms;
                     moved |= [a._NET_ACTIVE_WINDOW, a.GAMESCOPE_FOCUSED_APP, a.GAMESCOPE_FOCUSED_APP_GFX, a.GAMESCOPE_FOCUSED_WINDOW]
@@ -348,18 +368,20 @@ impl Keys {
         let per = (map.keysyms_per_keycode as usize).max(1);
         Ok(map.keysyms.chunks(per).position(|c| c.contains(&sym)).map(|i| s.min_keycode + i as u8))
     }
-    /// Takes the hotkeys, instead of the ones from before. Returns those that another program has.
-    /// On a Wayland desktop X sees the keyboard only while an X program such as a game is active.
-    pub fn set(&mut self, h: &Hotkeys) -> Result<Vec<Hotkey>, Error> {
+    pub fn release(&mut self) -> Result<(), Error> {
         for (code, mods, _) in std::mem::take(&mut self.taken) {
             self.conn.ungrab_key(code, self.root, mods)?.ignore_error();
         }
+        Ok(self.conn.flush()?)
+    }
+    /// Takes the hotkeys, instead of the ones from before. Returns those that another program has.
+    /// On a Wayland desktop X sees the keyboard only while an X program such as a game is active.
+    pub fn set(&mut self, h: &Hotkeys) -> Result<Vec<Hotkey>, Error> {
+        self.release()?;
         let mut busy = Vec::new();
         for (key, action) in [(h.toggle, Action::Toggle), (h.next_view, Action::NextView), (h.next_place, Action::NextPlace)] {
             let Some(code) = self.keycode(key.vk)? else { continue };
-            let held =
-                [(hotkey::SHIFT, ModMask::SHIFT), (hotkey::CTRL, ModMask::CONTROL), (hotkey::ALT, ModMask::M1), (hotkey::WIN, ModMask::M4)];
-            let mods = held.iter().filter(|h| key.mods & h.0 != 0).fold(ModMask::default(), |m, h| m | h.1);
+            let mods = modifiers(key.mods);
             // Caps Lock and Num Lock count as held keys
             for lock in [ModMask::default(), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2] {
                 let m = mods | lock;
@@ -385,8 +407,12 @@ impl Keys {
     }
 }
 
+pub fn modifiers(mods: u8) -> ModMask {
+    let all = [(hotkey::SHIFT, ModMask::SHIFT), (hotkey::CTRL, ModMask::CONTROL), (hotkey::ALT, ModMask::M1), (hotkey::WIN, ModMask::M4)];
+    all.iter().filter(|h| mods & h.0 != 0).fold(ModMask::default(), |m, h| m | h.1)
+}
 /// X names keys by what they type, the settings file by Windows' numbers.
-fn keysym(vk: u16) -> Option<Keysym> {
+pub fn keysym(vk: u16) -> Option<Keysym> {
     let vk = vk as u32;
     Some(match vk {
         0x30..=0x39 => vk,

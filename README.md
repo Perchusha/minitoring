@@ -100,11 +100,11 @@ curl -fL https://github.com/Perchusha/minitoring/releases/latest/download/Minito
 ./minitoring-steamos/install.sh
 ```
 
-It starts with SteamOS from then on. It doesn't update itself yet: run the same commands again for a new version. `./minitoring-steamos/install.sh --remove` takes it away. To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
+It starts with SteamOS from then on. It updates itself like on Windows. `./minitoring-steamos/install.sh --remove` takes it away. To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - The hotkeys are the same. Without a keyboard, or on the desktop while a Wayland program is active, use `~/.local/bin/minitoring-linux toggle`, `view` and `place`.
-- On the desktop there is an icon next to the clock. Its menu has the view, the position, whether to show the overlay outside games too, and whether the last program is a game. Game mode has no place for an icon.
-- There is no settings window yet: for everything else edit `~/.config/minitoring/config.toml`, changes work at once.
+- On the desktop there is an icon next to the clock. Right-click it for a quick menu: the view, the position and whether the last program is a game. Game mode has no place for an icon.
+- The settings window is the same as on Windows: click the icon next to the clock, or open Minitoring from the application menu. Game mode has no window for it, so set things up on the desktop.
 - On the desktop, FPS is counted for games that run on X, which is what Proton uses. One overlay follows the active game.
 - In game mode the FPS can't be higher than what the screen shows.
 - Processor power needs root on SteamOS, so there is a dash instead. AMD graphics cards only for now.

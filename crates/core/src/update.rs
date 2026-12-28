@@ -60,13 +60,21 @@ pub struct Offer {
 }
 impl Offer {
     pub fn parse(text: &str) -> Option<Self> {
-        let line: Vec<&str> = text.lines().next()?.split(' ').collect();
+        Self::line(text.lines().next()?, "Minitoring")
+    }
+    /// The archive for SteamOS has a line of its own, which begins with its name.
+    pub fn parse_steamos(text: &str) -> Option<Self> {
+        Self::line(text.lines().find_map(|l| l.strip_prefix("SteamOS "))?, "Minitoring-SteamOS")
+    }
+    /// What is signed begins with `product`, so neither file can be passed off as the other.
+    fn line(line: &str, product: &str) -> Option<Self> {
+        let line: Vec<&str> = line.split(' ').collect();
         let [version, sha256, signature] = line[..] else { return None };
         Some(Self {
             version: Version::parse(version)?,
             sha256: from_hex(sha256)?,
             signature: from_hex(signature)?,
-            signed: format!("Minitoring {version} {sha256}"),
+            signed: format!("{product} {version} {sha256}"),
         })
     }
 }
@@ -166,6 +174,11 @@ mod tests {
         ] {
             assert_eq!(Offer::parse(bad), None, "{bad:?}");
         }
+        let both = format!("0.3.0 {hash} {sig}\nSteamOS 0.3.1 {hash} {sig}\n");
+        assert_eq!(Offer::parse(&both), Some(o));
+        let s = Offer::parse_steamos(&both).unwrap();
+        assert_eq!((s.version, s.signed), (v("0.3.1"), format!("Minitoring-SteamOS 0.3.1 {hash}")));
+        assert_eq!(Offer::parse_steamos(&format!("0.3.0 {hash} {sig}\n")), None);
     }
     #[test]
     fn once_a_day_and_sooner_after_a_failure() {

@@ -1,12 +1,19 @@
 #![windows_subsystem = "windows"]
 //! The settings window. It is a separate program, so its memory is gone once it is closed.
+#[cfg_attr(windows, path = "system_windows.rs")]
+#[cfg_attr(not(windows), path = "system_linux.rs")]
 mod system;
 mod update;
 mod widgets;
 
 use eframe::egui::*;
-use minitoring_core::{config::*, games, hotkey::Hotkey, ipc, update::Version};
-use minitoring_win::Kind;
+use minitoring_core::{
+    config::*,
+    games::{self, Kind},
+    hotkey::Hotkey,
+    ipc,
+    update::Version,
+};
 use std::{
     path::PathBuf,
     sync::mpsc::{channel, Receiver, TryRecvError},
@@ -365,7 +372,7 @@ impl Window {
         ui.add_space(14.0);
         title(ui, "Behaviour");
         let desktop = switch_row(ui, "Show on the desktop too, not only in games", &mut self.cfg.on_desktop);
-        let start = switch_row(ui, "Start with Windows", &mut self.cfg.autostart);
+        let start = switch_row(ui, system::AUTOSTART, &mut self.cfg.autostart);
         ui.add_space(14.0);
         title(ui, "Updates");
         let auto = switch_row(ui, "Install updates automatically, while no game is open", &mut self.cfg.auto_update);
@@ -393,14 +400,13 @@ impl Window {
     }
     /// Open programs and the ones the person has already decided about.
     fn refresh_programs(&mut self) {
-        let mut paths = minitoring_win::open_programs();
+        let mut all = system::programs(&self.cfg.apps);
         for r in &self.cfg.apps {
-            if !paths.iter().any(|p| games::same_path(p, &r.path)) {
-                paths.push(r.path.clone());
+            if !all.iter().any(|p| games::same_path(&p.0, &r.path)) {
+                all.push((r.path.clone(), if r.game { Kind::Game } else { Kind::App }));
             }
         }
-        self.programs =
-            paths.into_iter().map(|path| Program { game: minitoring_win::classify(&path, &self.cfg.apps) == Kind::Game, path }).collect();
+        self.programs = all.into_iter().map(|(path, kind)| Program { game: kind == Kind::Game, path }).collect();
         self.programs.sort_by_key(|p| !p.game);
         self.programs_at = Some(Instant::now());
     }
@@ -408,7 +414,7 @@ impl Window {
         if self.programs_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
             self.refresh_programs();
         }
-        ui.label(RichText::new("Every open game has its own overlay, which stays inside the game's window and counts its FPS. Games are recognised automatically. If Minitoring got one wrong, switch it here: start the program and it will appear in the list.").font(font(14.0)).color(MUTED));
+        ui.label(RichText::new(system::ABOUT_GAMES).font(font(14.0)).color(MUTED));
         ui.add_space(10.0);
         let mut changed = false;
         if self.programs.is_empty() {
@@ -416,7 +422,7 @@ impl Window {
         }
         for p in &mut self.programs {
             let name = games::file_name(&p.path).to_string();
-            let folder = p.path.strip_suffix(&name).unwrap_or("").trim_end_matches('\\').to_string();
+            let folder = p.path.strip_suffix(&name).unwrap_or("").trim_end_matches(['\\', '/']).to_string();
             let flipped = ui
                 .allocate_ui_with_layout(vec2(ui.available_width(), 46.0), Layout::right_to_left(Align::Center), |ui| {
                     let flipped = switch(ui, &mut p.game, &format!("{name} is a game"));
@@ -519,7 +525,8 @@ fn main() -> eframe::Result {
         std::process::exit(update::install_newest(false).is_err() as i32);
     }
     // with settings of its own (see CONTRIBUTING.md) it is a test copy that may run beside the real one
-    if system::test_dir().is_none() && system::focus_existing() {
+    let updated = std::env::args().any(|a| a == update::RESTARTED); // the window of the old version may still be closing
+    if system::test_dir().is_none() && !updated && system::focus_existing() {
         return Ok(());
     }
     let welcome = !Config::load(&system::config_path()).welcomed;

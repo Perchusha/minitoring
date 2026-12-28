@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo test -p minitoring-core -p minitoring-linux --locked
+      - run: cargo test -p minitoring-core -p minitoring-linux -p minitoring-settings --locked
       - run: ./steamos/package.sh
       - uses: actions/upload-artifact@v7
         with:

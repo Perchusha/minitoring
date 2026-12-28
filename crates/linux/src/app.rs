@@ -4,16 +4,17 @@ use crate::{
     games,
     gamescope::Gamescope,
     sensors::Sensors,
+    system,
     tray::{Command, Tray},
-    x11::{Action, Error, Frame, Keys, X},
+    x11::{Action, Error, Frame, Keys, Message, X},
 };
 use minitoring_core::{
     canvas::over,
     config::{Config, Place},
     games::{file_name, set_rule, Kind},
     graph::Graph,
-    ipc,
     overlay::*,
+    update,
 };
 use std::{collections::HashMap, fs, path::Path, path::PathBuf, process::ExitCode, time::SystemTime};
 
@@ -25,6 +26,10 @@ const FRAMES_S: f64 = 0.1;
 /// The graph runs this far behind, so that every frame is known before its place slides into view.
 const DELAY: f64 = 0.3;
 const GRAPH_SPEED: f64 = 40.0; // px per second at 100% scaling
+/// The settings window died while a hotkey was being picked: take the hotkeys back.
+const KEYS_BACK_S: f64 = 20.0;
+/// How often to see whether it is time to look for a new version.
+const UPDATE_S: f64 = 120.0;
 /// Steam's own number, for its library and menus.
 const STEAM: u32 = 769;
 
@@ -56,13 +61,6 @@ fn time_of_day() -> (u8, u8) {
 fn wait(fds: &[i32], seconds: f64) {
     let mut p: Vec<_> = fds.iter().map(|fd| libc::pollfd { fd: *fd, events: libc::POLLIN, revents: 0 }).collect();
     unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, (seconds.max(0.0) * 1000.0).ceil() as i32) };
-}
-fn config_file() -> PathBuf {
-    let dir = std::env::var_os("MINITORING_DIR").map(PathBuf::from).unwrap_or_else(|| {
-        let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config");
-        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(home).join("minitoring")
-    });
-    dir.join(ipc::CONFIG_FILE)
 }
 fn act(cfg: &mut Config, a: Action) {
     match a {
@@ -108,6 +106,9 @@ struct App {
     last_app: Option<(String, bool)>,
     /// Only on the desktop.
     tray: Option<Tray>,
+    /// When to take the hotkeys back.
+    keys_back: Option<f64>,
+    next_update: f64,
     target: Option<Target>,
     scene: Option<Scene>,
     picture: Option<Picture>,
@@ -127,7 +128,7 @@ impl App {
         if gamescope.as_ref().is_some_and(|g| !g.counts_frames()) {
             eprintln!("minitoring: this gamescope is too old to tell frame times, so there is no FPS");
         }
-        let file = config_file();
+        let file = system::config_path();
         if !file.exists() {
             Config::default().save(&file)?;
         }
@@ -143,6 +144,8 @@ impl App {
             kinds: HashMap::new(),
             last_app: None,
             tray: None,
+            keys_back: None,
+            next_update: now() + UPDATE_S,
             target: None,
             scene: None,
             picture: None,
@@ -181,6 +184,9 @@ impl App {
             }
             if old.apps != self.cfg.apps {
                 self.kinds.clear();
+            }
+            if old.autostart != self.cfg.autostart {
+                system::set_autostart(self.cfg.autostart);
             }
         }
         Ok(())
@@ -287,6 +293,13 @@ impl App {
         }
         self.reload()?;
         self.retarget()?;
+        if self.keys_back.is_some_and(|t| now() > t) {
+            self.pause_keys(false)?;
+        }
+        if now() > self.next_update {
+            self.next_update = now() + UPDATE_S;
+            self.keep_updated();
+        }
         self.update()
     }
 
@@ -349,13 +362,52 @@ impl App {
         }
     }
 
+    fn pause_keys(&mut self, on: bool) -> Result<(), Error> {
+        self.keys_back = on.then(|| now() + KEYS_BACK_S);
+        if on {
+            self.keys.iter_mut().try_for_each(|k| k.release())
+        } else {
+            self.take_keys()
+        }
+    }
+    /// Once a day lets the settings program look for a new version. If there is one, it installs it, which
+    /// ends this program and starts the new one.
+    fn keep_updated(&self) {
+        let due = self.cfg.auto_update && system::is_installed() && update::State::load(&system::data_dir()).is_due(system::seconds());
+        if due && !games::any_running(&self.cfg.apps) {
+            system::start_settings(&[update::ARG]);
+        }
+    }
+    /// After a start: says how the last update went, if there was one.
+    fn report_update(&self) {
+        let dir = system::data_dir();
+        let mut state = update::State::load(&dir);
+        let before = state.clone();
+        match state.outcome(update::Version::current()) {
+            update::Outcome::Updated => {
+                let v = update::Version::current();
+                let text = format!("This is version {v}. What's new: github.com/Perchusha/minitoring/releases");
+                system::notify(false, "Minitoring was updated", &text);
+            }
+            update::Outcome::Failed(v) => {
+                let text = format!("Version {v} could not be installed. You can try again in the settings.");
+                system::notify(true, "The update didn't work", &text);
+            }
+            update::Outcome::Nothing => {}
+        }
+        if state != before {
+            if let Err(e) = state.save(&dir) {
+                eprintln!("minitoring: update: {e}");
+            }
+        }
+    }
+
     /// Does what was chosen in the menu. Returns false to quit.
     fn obey(&mut self, c: Command) -> bool {
         match c {
             Command::Toggle => act(&mut self.cfg, Action::Toggle),
             Command::View(v) => self.cfg.view = v,
             Command::Place(p) => self.cfg.place = p,
-            Command::OnDesktop => self.cfg.on_desktop = !self.cfg.on_desktop,
             Command::ToggleGame => {
                 if let Some((path, game)) = &mut self.last_app {
                     *game = !*game;
@@ -363,11 +415,7 @@ impl App {
                     self.kinds.clear();
                 }
             }
-            Command::Settings => match std::process::Command::new("xdg-open").arg(&self.file).spawn() {
-                // someone has to wait for it, or it stays around as a zombie
-                Ok(mut p) => drop(std::thread::spawn(move || p.wait())),
-                Err(e) => eprintln!("minitoring: xdg-open: {e}"),
-            },
+            Command::Settings => system::start_settings(&[]),
             Command::Quit => return false,
         }
         true
@@ -376,9 +424,22 @@ impl App {
     fn run(&mut self) -> Result<(), Error> {
         let mut next_tick = now();
         let mut next_step = now();
+        // game mode has no place for windows and messages
+        if self.tray.is_some() {
+            self.report_update();
+            if !self.cfg.welcomed {
+                system::start_settings(&[]);
+            }
+        }
         loop {
             let mut queue = Vec::new();
             let moved = self.x.events(&mut queue, now())?;
+            for m in std::mem::take(&mut self.x.messages) {
+                match m {
+                    Message::Reload => next_tick = now(),
+                    Message::PauseKeys(on) => self.pause_keys(on)?,
+                }
+            }
             let mut actions = Vec::new();
             for k in &self.keys {
                 actions.extend(k.pressed()?);
@@ -454,7 +515,7 @@ pub fn main() -> ExitCode {
     let result = match action {
         // the running overlay sees the change in the file
         Some(a) => {
-            let file = config_file();
+            let file = system::config_path();
             let mut cfg = Config::load(&file);
             act(&mut cfg, a);
             cfg.save(&file).map_err(Error::from)
@@ -462,6 +523,10 @@ pub fn main() -> ExitCode {
         None => {
             let Some(_lock) = lock() else {
                 eprintln!("minitoring: already running");
+                // started once more by hand: show that it is there, as on Windows. Game mode has no place for it
+                if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d != "gamescope") {
+                    system::start_settings(&[]);
+                }
                 return ExitCode::SUCCESS;
             };
             App::new(arg.is_some()).and_then(|mut a| a.run())

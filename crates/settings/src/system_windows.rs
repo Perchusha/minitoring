@@ -1,5 +1,9 @@
 //! The few places where the settings window talks to Windows and to the running overlay.
-use minitoring_core::{hotkey::*, ipc};
+use minitoring_core::{
+    games::{Kind, Rule},
+    hotkey::*,
+    ipc,
+};
 pub use minitoring_win::system::{data_dir, harden, program_dir, test_dir};
 use std::{io::Write, path::PathBuf};
 use windows::core::PCWSTR;
@@ -7,6 +11,13 @@ use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+pub const AUTOSTART: &str = "Start with Windows";
+pub const ABOUT_GAMES: &str = "Every open game has its own overlay, which stays inside the game's window and counts its FPS. Games are recognised automatically. If Minitoring got one wrong, switch it here: start the program and it will appear in the list.";
+
+/// Programs that have a window open now, and what they are.
+pub fn programs(rules: &[Rule]) -> Vec<(String, Kind)> {
+    minitoring_win::open_programs().into_iter().map(|p| (p.clone(), minitoring_win::classify(&p, rules))).collect()
+}
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
