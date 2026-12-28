@@ -91,15 +91,16 @@ Nothing is loaded into the game. Minitoring needs administrator rights to see fr
 
 ## SteamOS
 
-There is an early version for SteamOS, for game mode and the desktop. It has the same three views, and nothing is loaded into the game here either: gamescope and X tell how long each frame took. Root is not needed. For now you have to build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md), and then run:
+There is an early version for SteamOS, for game mode and the desktop. It has the same three views, and nothing is loaded into the game here either: gamescope and X tell how long each frame took. Root is not needed. In desktop mode, open Konsole and run:
 
 ```bash
-./steamos/install.sh
+curl -fL https://github.com/Perchusha/minitoring/releases/latest/download/Minitoring-SteamOS.tar.gz | tar xz
+./minitoring-steamos/install.sh
 ```
 
-It starts with SteamOS from then on; `./steamos/install.sh --remove` takes it away again.
+It starts with SteamOS from then on. It doesn't update itself yet: run the same commands again for a new version. `./minitoring-steamos/install.sh --remove` takes it away. To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- The hotkeys are the same. Without a keyboard, or on the desktop while a Wayland program is active, use `minitoring-linux toggle`, `view` and `place`.
+- The hotkeys are the same. Without a keyboard, or on the desktop while a Wayland program is active, use `~/.local/bin/minitoring-linux toggle`, `view` and `place`.
 - There is no settings window yet: edit `~/.config/minitoring/config.toml`, changes work at once.
 - On the desktop, FPS is counted for games that run on X, which is what Proton uses. One overlay follows the active game.
 - In game mode the FPS can't be higher than what the screen shows.

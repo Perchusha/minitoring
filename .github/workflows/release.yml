@@ -8,7 +8,22 @@ permissions:
   id-token: write
   attestations: write
 jobs:
+  steamos:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test -p minitoring-core -p minitoring-linux --locked
+      - run: ./steamos/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: steamos
+          path: dist/Minitoring-SteamOS.tar.gz
+          if-no-files-found: error
   installer:
+    needs: steamos
     runs-on: windows-latest
     defaults:
       run:
@@ -24,6 +39,10 @@ jobs:
         run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
       - name: Test, build and pack
         run: ./installer/build.ps1
+      - uses: actions/download-artifact@v8
+        with:
+          name: steamos
+          path: dist
       - name: Check the version and write the notes
         run: |
           $version = '${{ github.ref_name }}'.TrimStart('v')
@@ -32,16 +51,18 @@ jobs:
           $log = Get-Content CHANGELOG.md -Raw
           $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($version))[^\n]*\n(.*?)(?=^## |\z)")
           if (-not $m.Success) { throw "CHANGELOG.md has no section for $version" }
-          $hash = (Get-FileHash $file).Hash.ToLower()
-          "$($m.Groups[1].Value.Trim())`n`nSHA-256: ``$hash``" | Set-Content notes.md
+          $hashes = foreach ($f in $file, 'dist/Minitoring-SteamOS.tar.gz') { "- $(Split-Path $f -Leaf): ``$((Get-FileHash $f).Hash.ToLower())``" }
+          "$($m.Groups[1].Value.Trim())`n`nSHA-256:`n`n$($hashes -join "`n")" | Set-Content notes.md
       - name: Sign for the updates
         env:
           UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
         run: ./installer/sign.ps1 ('${{ github.ref_name }}'.TrimStart('v'))
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/*.exe
+          subject-path: |
+            dist/*.exe
+            dist/Minitoring-SteamOS.tar.gz
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create ${{ github.ref_name }} (Get-Item dist/*.exe) dist/update.txt --title "Minitoring ${{ github.ref_name }}" --notes-file notes.md
+        run: gh release create ${{ github.ref_name }} (Get-Item dist/*.exe) dist/Minitoring-SteamOS.tar.gz dist/update.txt --title "Minitoring ${{ github.ref_name }}" --notes-file notes.md

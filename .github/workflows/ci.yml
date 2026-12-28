@@ -23,3 +23,5 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: cargo clippy -p minitoring-core -p minitoring-linux --all-targets --locked -- -D warnings
       - run: cargo test -p minitoring-core -p minitoring-linux --locked
+      - name: Pack it as for a release, and see that it starts
+        run: ./steamos/package.sh && tar xzf dist/Minitoring-SteamOS.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP/minitoring-steamos/minitoring-linux" --help

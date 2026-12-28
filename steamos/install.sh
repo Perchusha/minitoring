@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs Minitoring for the current user of SteamOS. Nothing outside the home folder is touched.
-#   ./steamos/install.sh            install, or update
-#   ./steamos/install.sh --remove   remove; the settings stay
+#   ./install.sh            install, or update
+#   ./install.sh --remove   remove; the settings stay
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin="$HOME/.local/bin/minitoring-linux"
@@ -15,7 +15,9 @@ if [ "${1:-}" = --remove ]; then
     exit
 fi
 
-built="$here/../target/release/minitoring-linux"
+# next to this file in a release, or built from the source
+built="$here/minitoring-linux"
+[ -x "$built" ] || built="$here/../target/release/minitoring-linux"
 if [ ! -x "$built" ]; then
     echo "Build it first: cargo build --release -p minitoring-linux" >&2
     exit 1
