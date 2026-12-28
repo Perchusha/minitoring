@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-28
 
 - **An early version for SteamOS**, for game mode and the desktop: the same three views, without root and without anything loaded into the game. On the desktop it has an icon next to the clock, the same settings window as on Windows, and it updates itself. The release has a ready archive for it, `Minitoring-SteamOS.tar.gz`.
 - **New installations show the overlay only in games.** Before, it was also on the desktop and in other programs. The settings have a switch for this, and if you already use Minitoring, yours stays as it is.
