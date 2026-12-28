@@ -23,8 +23,8 @@ Close an installed copy first, only one runs at a time. Set `MINITORING_DIR` to 
 On Linux you need Rust and a C compiler as the linker:
 
 ```bash
-cargo test -p minitoring-core -p minitoring-linux
-cargo build --release -p minitoring-linux
+cargo test -p minitoring-core -p minitoring-linux -p minitoring-settings
+cargo build --release -p minitoring-linux -p minitoring-settings
 MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
 ./steamos/install.sh                   # installs what you built
 ./steamos/package.sh                   # dist/Minitoring-SteamOS.tar.gz, as in a release
@@ -39,7 +39,7 @@ MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
 | `crates/app` | The overlay: windows, sensors, frame events, tray |
 | `crates/settings` | The settings window, a separate program so that it takes no memory when closed |
 | `installer` | The Inno Setup script |
-| `crates/linux` | The overlay for SteamOS: window, sensors, frame times, tray |
+| `crates/linux` | The overlay for SteamOS: window, sensors, frame times, tray. The settings window uses it to talk to the overlay |
 | `steamos` | The installer for SteamOS, and the same look as presets for MangoHud |
 
 ## Before a pull request

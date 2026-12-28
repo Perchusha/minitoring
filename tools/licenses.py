@@ -23,18 +23,16 @@ def collect(name, platform, programs, intro):
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", platform],
         cwd=root, capture_output=True, check=True).stdout)
-    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    packages = {p["id"]: p for p in meta["packages"]}
-    own = set(meta["workspace_members"])
-    seen, queue = set(), [i for i in own if packages[i]["name"] in programs]
-    while queue:
-        i = queue.pop()
-        if i not in seen:
-            seen.add(i)
-            queue += [d["pkg"] for d in nodes[i]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
+    # metadata mixes the features of all platforms, the tree has only what is really built
+    tree = subprocess.run(
+        ["cargo", "tree", "--locked", "--target", platform, "--edges", "normal", "--prefix", "none", "--format", "{p}"]
+        + [a for p in programs for a in ("--package", p)],
+        cwd=root, capture_output=True, check=True, text=True).stdout
+    used = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
+    libraries = [p for p in meta["packages"] if (p["name"], "v" + p["version"]) in used and p["id"] not in meta["workspace_members"]]
 
     groups, missing = {}, []
-    for p in sorted((packages[i] for i in seen - own), key=lambda p: (p["name"], p["version"])):
+    for p in sorted(libraries, key=lambda p: (p["name"], p["version"])):
         t = text(p)
         if not t:
             missing.append(p)
@@ -46,7 +44,7 @@ def collect(name, platform, programs, intro):
         names = "\n".join(f"{p['name']} {p['version']} ({p['license']}) {p['repository'] or ''}".rstrip() for p in ps)
         out.append("=" * 80 + "\n" + names + "\n" + "-" * 80 + "\n" + (t or "The package has no licence file of its own. Copyright (c) its authors; used under the MIT licence,\nwhose text is in Minitoring-MIT.txt."))
     (root / "assets" / name).write_text("\n\n".join(out) + "\n", encoding="utf-8", newline="\n")
-    print(f"{name}: {len(seen - own)} libraries, {len(groups)} different texts, {len(missing)} without a file: {', '.join(p['name'] for p in missing)}")
+    print(f"{name}: {len(libraries)} libraries, {len(groups)} different texts, {len(missing)} without a file: {', '.join(p['name'] for p in missing)}")
 
 
 collect("THIRD-PARTY.txt", "x86_64-pc-windows-msvc", {"minitoring", "minitoring-settings"}, """
@@ -56,7 +54,7 @@ PawnIO.Modules 0.2.12 (AMDFamily17.bin and IntelMSR.bin, unmodified): GNU LGPL 2
 
 protocol = (root / "crates" / "linux" / "protocol" / "gamescope-control.xml").read_text(encoding="utf-8")
 terms = protocol.split("<copyright>")[1].split("</copyright>")[0]
-collect("THIRD-PARTY-SteamOS.txt", "x86_64-unknown-linux-gnu", {"minitoring-linux"}, """
+collect("THIRD-PARTY-SteamOS.txt", "x86_64-unknown-linux-gnu", {"minitoring-linux", "minitoring-settings"}, """
 Noto Sans: SIL Open Font License 1.1, see NotoSans-OFL.txt
 The gamescope_control protocol, https://github.com/ValveSoftware/gamescope, under these terms:
 

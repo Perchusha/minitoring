@@ -44,6 +44,12 @@ pub fn of_process(pid: u32, rules: &[Rule]) -> (String, Kind) {
     (path, kind)
 }
 
+/// Is any game open, on the desktop or in game mode?
+pub fn any_running(rules: &[Rule]) -> bool {
+    let mut pids = fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok());
+    pids.any(|pid| of_process(pid, rules).1 == Kind::Game)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

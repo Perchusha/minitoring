@@ -14,7 +14,6 @@ pub enum Command {
     Place(Place),
     /// Mark the program that was active last as a game, or take the mark off.
     ToggleGame,
-    OnDesktop,
     Settings,
     Quit,
 }
@@ -79,11 +78,11 @@ fn choice(titles: [&str; 3], selected: usize, c: fn(usize) -> Command) -> MenuIt
 }
 
 impl ksni::Tray for Item {
-    // there is no settings window that a click could open
-    const MENU_ON_ACTIVATE: bool = true;
-
     fn id(&self) -> String {
         "minitoring".into()
+    }
+    fn activate(&mut self, _: i32, _: i32, _: Option<String>) {
+        self.send(Command::Settings);
     }
     fn title(&self) -> String {
         "Minitoring".into()
@@ -100,7 +99,6 @@ impl ksni::Tray for Item {
         let s = &self.state;
         let mut m = vec![
             check(with_key("Show overlay", &s.keys[0]), s.visible, Command::Toggle),
-            check("On the desktop too, not only in games".into(), s.on_desktop, Command::OnDesktop),
             MenuItem::Separator,
             head(with_key("View", &s.keys[1])),
             choice(View::ALL.map(View::title), s.view as usize, |i| Command::View(View::ALL[i])),
@@ -113,7 +111,7 @@ impl ksni::Tray for Item {
             m.push(check(format!("{} is a game", plain(name)), *game, Command::ToggleGame));
             m.push(MenuItem::Separator);
         }
-        m.push(entry("Open the settings file", Command::Settings));
+        m.push(entry("Settings…", Command::Settings));
         m.push(entry("Quit", Command::Quit));
         m
     }
@@ -206,10 +204,10 @@ mod tests {
                 _ => {}
             }
         }
-        let expected = [("Show overlay (F6)", true), ("On the desktop too, not only in games", false), ("my__game.exe is a game", true)];
+        let expected = [("Show overlay (F6)", true), ("my__game.exe is a game", true)];
         assert_eq!(checks, expected.map(|(t, on)| (t.to_string(), on)));
         let chosen: Vec<_> = commands.try_iter().collect();
         let place = Command::Place(Place::Left);
-        assert_eq!(chosen, [Command::Toggle, Command::OnDesktop, Command::View(View::Graph), place, Command::ToggleGame]);
+        assert_eq!(chosen, [Command::Toggle, Command::View(View::Graph), place, Command::ToggleGame]);
     }
 }

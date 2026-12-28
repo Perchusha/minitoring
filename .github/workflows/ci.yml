@@ -15,13 +15,22 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: The programs accept what the release script signs
+        run: |
+          ./tools/update-key.ps1 "$env:RUNNER_TEMP/key"
+          $env:UPDATE_KEY = Get-Content "$env:RUNNER_TEMP/key" -Raw
+          $env:MINITORING_SIGNED = (New-Item -ItemType Directory "$env:RUNNER_TEMP/signed").FullName
+          Set-Content "$env:MINITORING_SIGNED/Minitoring-Setup-9.9.9.exe" 'windows'
+          Set-Content "$env:MINITORING_SIGNED/Minitoring-SteamOS.tar.gz" 'steamos'
+          ./installer/sign.ps1 9.9.9 $env:MINITORING_SIGNED
+          cargo test -p minitoring-settings --locked signed_by_the_script -- --ignored
   # the shared part and the overlay for SteamOS
   linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
-      - run: cargo clippy -p minitoring-core -p minitoring-linux --all-targets --locked -- -D warnings
-      - run: cargo test -p minitoring-core -p minitoring-linux --locked
+      - run: cargo clippy -p minitoring-core -p minitoring-linux -p minitoring-settings --all-targets --locked -- -D warnings
+      - run: cargo test -p minitoring-core -p minitoring-linux -p minitoring-settings --locked
       - name: Pack it as for a release, and see that it starts
         run: ./steamos/package.sh && tar xzf dist/Minitoring-SteamOS.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP/minitoring-steamos/minitoring-linux" --help
