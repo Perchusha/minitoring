@@ -85,15 +85,16 @@ gh attestation verify Minitoring-Setup-<version>.exe --repo Perchusha/minitoring
 
 ## SteamOS
 
-Есть ранняя версия для SteamOS, для игрового режима и рабочего стола. Виды те же три, и в игру здесь тоже ничего не загружается: сколько занял каждый кадр, сообщают gamescope и X. Права root не нужны. Пока её надо собрать самому, как написано в [CONTRIBUTING.md](CONTRIBUTING.md), а затем запустить:
+Есть ранняя версия для SteamOS, для игрового режима и рабочего стола. Виды те же три, и в игру здесь тоже ничего не загружается: сколько занял каждый кадр, сообщают gamescope и X. Права root не нужны. На рабочем столе открой Konsole и выполни:
 
 ```bash
-./steamos/install.sh
+curl -fL https://github.com/Perchusha/minitoring/releases/latest/download/Minitoring-SteamOS.tar.gz | tar xz
+./minitoring-steamos/install.sh
 ```
 
-После этого она стартует вместе со SteamOS. Убрать её можно командой `./steamos/install.sh --remove`.
+После этого она стартует вместе со SteamOS. Сама она пока не обновляется: чтобы поставить новую версию, выполни те же команды ещё раз. Убрать её можно командой `./minitoring-steamos/install.sh --remove`. Как собрать её самому, написано в [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- Клавиши те же. Без клавиатуры или на рабочем столе, когда активна программа на Wayland, работают команды `minitoring-linux toggle`, `view` и `place`.
+- Клавиши те же. Без клавиатуры или на рабочем столе, когда активна программа на Wayland, работают команды `~/.local/bin/minitoring-linux toggle`, `view` и `place`.
 - Окна настроек пока нет: правь `~/.config/minitoring/config.toml`, изменения действуют сразу.
 - На рабочем столе FPS считается у игр, которые работают через X, а это всё, что запускает Proton. Оверлей один и следует за активной игрой.
 - В игровом режиме FPS не бывает выше, чем показывает экран.

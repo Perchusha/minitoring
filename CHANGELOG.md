@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **An early version for SteamOS**, for game mode and the desktop: the same three views, without root and without anything loaded into the game.
+- **An early version for SteamOS**, for game mode and the desktop: the same three views, without root and without anything loaded into the game. The release has a ready archive for it, `Minitoring-SteamOS.tar.gz`.
 
 ## 0.3.0 - 2026-12-23
 

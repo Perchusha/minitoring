@@ -26,6 +26,8 @@ On Linux you need Rust and a C compiler as the linker:
 cargo test -p minitoring-core -p minitoring-linux
 cargo build --release -p minitoring-linux
 MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
+./steamos/install.sh                   # installs what you built
+./steamos/package.sh                   # dist/Minitoring-SteamOS.tar.gz, as in a release
 ```
 
 ## Where things are
@@ -48,6 +50,6 @@ MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
 
 ## Releasing
 
-Raise the version in `Cargo.toml`, add a section to `CHANGELOG.md`, commit, then push a tag such as `v0.1.3`. GitHub builds the installer, signs the update and publishes the release. Installed copies pick it up within a day.
+Raise the version in `Cargo.toml`, add a section to `CHANGELOG.md`, commit, then push a tag such as `v0.1.3`. GitHub builds the installer and the archive for SteamOS, signs the update and publishes the release. Installed copies pick it up within a day.
 
 They only accept releases signed with the key whose public half is `assets/update.pub`. The private half is the repository secret `UPDATE_KEY`; without it the workflow stops. `tools/update-key.ps1` makes a new pair, but copies installed before the change won't accept the new key, so keep the old one safe.
