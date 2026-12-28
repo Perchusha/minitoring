@@ -34,7 +34,7 @@ impl CpuLoad {
         let (di, dt) = (idle - self.idle, total - self.total);
         let first = self.total == 0;
         (self.idle, self.total) = (idle, total);
-        (!first && dt > 0).then(|| (100.0 * (1.0 - di as f64 / dt as f64)) as f32)
+        (!first && dt > 0).then_some((100.0 * (1.0 - di as f64 / dt as f64)) as f32)
     }
 }
 
@@ -152,7 +152,7 @@ impl Energy {
         let last = self.last.replace(now)?;
         let (de, dt) = (now.0.checked_sub(last.0)?, now.1.checked_sub(last.1)?);
         // picowatt-hours over 100 ns ticks
-        (dt > 0).then(|| (de as f64 * 3600e-12 / (dt as f64 * 1e-7)) as f32).filter(|w| *w < 2000.0)
+        (dt > 0).then_some((de as f64 * 3600e-12 / (dt as f64 * 1e-7)) as f32).filter(|w| *w < 2000.0)
     }
 }
 

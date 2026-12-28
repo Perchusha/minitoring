@@ -1,0 +1,20 @@
+[package]
+name = "minitoring-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "minitoring-linux"
+path = "src/main.rs"
+
+# On Windows this crate is an empty program, so that `--workspace` keeps working there.
+[target.'cfg(target_os = "linux")'.dependencies]
+minitoring-core = { path = "../core" }
+bitflags = "2"
+libc = "0.2"
+x11rb = { version = "0.14", features = ["dri3", "present", "randr", "res", "xfixes"] }
+wayland-client = "0.31"
+wayland-backend = "0.3"
+wayland-scanner = "0.31"

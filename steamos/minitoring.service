@@ -1,0 +1,14 @@
+[Unit]
+Description=Minitoring overlay
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+# game mode leaves the names of its displays here; on the desktop the file is old and does no harm
+EnvironmentFile=-%t/gamescope-environment
+ExecStart=%h/.local/bin/minitoring-linux
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -91,7 +91,21 @@ Nothing is loaded into the game. Minitoring needs administrator rights to see fr
 
 ## SteamOS
 
-SteamOS already has an overlay, MangoHud. [`steamos/presets.conf`](steamos/presets.conf) gives it a look close to Minitoring's: copy the file to `~/.config/MangoHud/`. It hasn't been tried on a real device yet.
+There is an early version for SteamOS, for game mode and the desktop. It has the same three views, and nothing is loaded into the game here either: gamescope and X tell how long each frame took. Root is not needed. For now you have to build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md), and then run:
+
+```bash
+./steamos/install.sh
+```
+
+It starts with SteamOS from then on; `./steamos/install.sh --remove` takes it away again.
+
+- The hotkeys are the same. Without a keyboard, or on the desktop while a Wayland program is active, use `minitoring-linux toggle`, `view` and `place`.
+- There is no settings window yet: edit `~/.config/minitoring/config.toml`, changes work at once.
+- On the desktop, FPS is counted for games that run on X, which is what Proton uses. One overlay follows the active game.
+- In game mode the FPS can't be higher than what the screen shows.
+- Processor power needs root on SteamOS, so there is a dash instead. AMD graphics cards only for now.
+
+If you would rather keep MangoHud, [`steamos/presets.conf`](steamos/presets.conf) gives it a look close to Minitoring's: copy the file to `~/.config/MangoHud/`.
 
 ## Contributing
 
