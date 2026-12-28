@@ -70,6 +70,16 @@ fn act(cfg: &mut Config, a: Action) {
     }
 }
 
+/// The game out of what gamescope shows and what is in use, or 0. Steam's library is no game, and neither
+/// is a game that waits behind one of Steam's menus.
+fn game_of((shown, used): (u32, u32)) -> u32 {
+    if shown == STEAM || used == STEAM {
+        0
+    } else {
+        shown
+    }
+}
+
 /// Where the overlay belongs now.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Target {
@@ -109,6 +119,8 @@ struct App {
     /// When to take the hotkeys back.
     keys_back: Option<f64>,
     next_update: f64,
+    /// What gamescope shows, and what is in use.
+    apps: (u32, u32),
     target: Option<Target>,
     scene: Option<Scene>,
     picture: Option<Picture>,
@@ -146,6 +158,7 @@ impl App {
             tray: None,
             keys_back: None,
             next_update: now() + UPDATE_S,
+            apps: (0, 0),
             target: None,
             scene: None,
             picture: None,
@@ -197,10 +210,15 @@ impl App {
             return Ok(None);
         }
         if self.gamescope.is_some() {
-            let app = self.x.gamescope_app()?;
+            let apps = self.x.gamescope_apps()?;
+            if apps != self.apps {
+                self.apps = apps;
+                eprintln!("minitoring: shown: app {}, in use: app {}", apps.0, apps.1);
+            }
+            let app = game_of(apps);
             let area = self.x.screen()?;
             let scale = (area.h as f32 / 1080.0).clamp(1.0, 4.0);
-            return Ok((app != 0 && app != STEAM).then_some(Target { area, scale, game: app }));
+            return Ok((app != 0).then_some(Target { area, scale, game: app }));
         }
         let scale = self.x.desktop_scale();
         if let Some(w) = self.x.active()? {
@@ -538,5 +556,18 @@ pub fn main() -> ExitCode {
             eprintln!("minitoring: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_games_in_game_mode() {
+        assert_eq!(game_of((570, 570)), 570);
+        assert_eq!(game_of((STEAM, STEAM)), 0, "the library");
+        assert_eq!(game_of((570, STEAM)), 0, "a menu over the game");
+        assert_eq!(game_of((0, 0)), 0, "Steam while it starts");
+        assert_eq!(game_of((570, 0)), 570);
     }
 }

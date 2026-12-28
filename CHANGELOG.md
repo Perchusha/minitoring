@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Fixes on SteamOS:
+
+- In game mode a hidden overlay is really gone. Before, its last picture stayed on the screen after `F6` and after leaving a game.
+- In game mode the overlay stays out of Steam: it is hidden in the library, in Steam's menus over a game and while Steam starts.
+- Hotkeys work in games that take the whole keyboard for themselves.
+
 ## 0.4.0 - 2026-12-28
 
 - **An early version for SteamOS**, for game mode and the desktop: the same three views, without root and without anything loaded into the game. On the desktop it has an icon next to the clock, the same settings window as on Windows, and it updates itself. The release has a ready archive for it, `Minitoring-SteamOS.tar.gz`.

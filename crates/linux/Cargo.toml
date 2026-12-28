@@ -16,7 +16,7 @@ bitflags = "2"
 ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
 libc = "0.2"
 png = "0.18"
-x11rb = { version = "0.14", features = ["dri3", "present", "randr", "res", "resource_manager", "xfixes"] }
+x11rb = { version = "0.14", features = ["dri3", "present", "randr", "res", "resource_manager", "xfixes", "xinput"] }
 wayland-client = "0.31"
 wayland-backend = "0.3"
 wayland-scanner = "0.31"

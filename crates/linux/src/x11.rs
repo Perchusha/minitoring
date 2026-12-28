@@ -5,13 +5,25 @@ use minitoring_core::{
     hotkey::{self, Hotkey},
     overlay::Rect,
 };
-use std::{collections::HashMap, os::fd::AsRawFd};
+use std::{
+    collections::HashMap,
+    os::fd::AsRawFd,
+    time::{Duration, Instant},
+};
 use x11rb::{
     connection::Connection,
     errors::ReplyError,
     protocol::{
-        present, present::ConnectionExt as _, randr::ConnectionExt as _, res, res::ConnectionExt as _, shape, xfixes::ConnectionExt as _,
-        xproto::*, Event,
+        present,
+        present::ConnectionExt as _,
+        randr::ConnectionExt as _,
+        res,
+        res::ConnectionExt as _,
+        shape,
+        xfixes::ConnectionExt as _,
+        xinput::{self, ConnectionExt as _, Device, KeyEventFlags, XIEventMask},
+        xproto::*,
+        Event,
     },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
@@ -47,6 +59,17 @@ pub enum Action {
     NextPlace,
 }
 
+/// The overlay's window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Hidden,
+    Shown,
+    /// Still open, but with nothing in it.
+    Wiped(Instant),
+}
+/// Many frames, also on a slow screen.
+const WIPE: Duration = Duration::from_millis(500);
+
 /// What the settings window says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Message {
@@ -69,7 +92,7 @@ pub struct X {
     atoms: Atoms,
     overlay: Window,
     gc: Gcontext,
-    mapped: bool,
+    state: State,
     gamescope: bool,
     /// Where the picture is on the screen.
     area: Rect,
@@ -127,7 +150,7 @@ impl X {
         conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
         conn.sync()?;
         let area = Rect { x: 0, y: 0, w: 0, h: 0 };
-        Ok(Self { conn, root, atoms, overlay, gc, mapped: false, gamescope, area, counted: HashMap::new(), messages: Vec::new() })
+        Ok(Self { conn, root, atoms, overlay, gc, state: State::Hidden, gamescope, area, counted: HashMap::new(), messages: Vec::new() })
     }
     pub fn fd(&self) -> i32 {
         self.conn.stream().as_raw_fd()
@@ -140,16 +163,27 @@ impl X {
         let n = r.value32().and_then(|mut v| v.next());
         Ok(n)
     }
-    /// The game that gamescope shows now: its Steam number, or 0.
-    pub fn gamescope_app(&self) -> Result<u32, Error> {
+    /// What gamescope shows now and what the keyboard and controllers go to, by their Steam numbers; 0 is
+    /// something without a number. They differ while a menu of Steam is open over a game.
+    pub fn gamescope_apps(&self) -> Result<(u32, u32), Error> {
         let a = &self.atoms;
-        // gamescope started without Steam doesn't tell the first two, and uses the window as the number
-        for atom in [a.GAMESCOPE_FOCUSED_APP_GFX, a.GAMESCOPE_FOCUSED_APP, a.GAMESCOPE_FOCUSED_WINDOW] {
-            if let Some(n) = self.number(self.root, atom)? {
-                return Ok(n);
+        let shown = self.app(a.GAMESCOPE_FOCUSED_APP_GFX)?;
+        let used = self.app(a.GAMESCOPE_FOCUSED_APP)?;
+        Ok(match (shown, used) {
+            // gamescope started without Steam doesn't tell either, so there the window is the number
+            (None, None) => {
+                let w = self.number(self.root, a.GAMESCOPE_FOCUSED_WINDOW)?.unwrap_or(0);
+                (w, w)
             }
-        }
-        Ok(0)
+            (shown, used) => (shown.or(used).unwrap_or(0), used.or(shown).unwrap_or(0)),
+        })
+    }
+    /// With Steam the property is always there, but empty for windows without a number, such as Steam's own
+    /// while it starts.
+    fn app(&self, a: Atom) -> Result<Option<u32>, Error> {
+        let r = self.conn.get_property(false, self.root, a, AtomEnum::ANY, 0, 1)?.reply()?;
+        let n = r.value32().and_then(|mut v| v.next()).unwrap_or(0);
+        Ok((r.type_ != x11rb::NONE).then_some(n))
     }
     /// The X window with the keyboard; `None` while a Wayland program has it.
     pub fn active(&self) -> Result<Option<Window>, Error> {
@@ -306,20 +340,30 @@ impl X {
         }
         Ok(self.gamescope)
     }
-    /// Returns true if it was hidden before: X has forgotten the picture then.
+    /// Returns true if it was hidden before: the picture is gone then.
     pub fn show(&mut self) -> Result<bool, Error> {
-        let was_hidden = !std::mem::replace(&mut self.mapped, true);
-        if was_hidden {
+        let before = std::mem::replace(&mut self.state, State::Shown);
+        if before == State::Hidden {
             self.conn.map_window(self.overlay)?;
         }
-        Ok(was_hidden)
+        Ok(before != State::Shown)
     }
+    /// Gamescope goes on showing the last picture of a window that has closed. So there the picture is wiped
+    /// first, and the window closes at a later call, when gamescope has surely seen that.
     pub fn hide(&mut self) -> Result<(), Error> {
-        if std::mem::replace(&mut self.mapped, false) {
-            self.conn.unmap_window(self.overlay)?;
-            self.conn.flush()?;
+        match self.state {
+            State::Shown if self.gamescope => {
+                self.conn.clear_area(false, self.overlay, 0, 0, 0, 0)?;
+                self.state = State::Wiped(Instant::now());
+            }
+            State::Wiped(t) if t.elapsed() < WIPE => return Ok(()),
+            State::Hidden => return Ok(()),
+            _ => {
+                self.conn.unmap_window(self.overlay)?;
+                self.state = State::Hidden;
+            }
         }
-        Ok(())
+        Ok(self.conn.flush()?)
     }
 }
 
@@ -349,6 +393,9 @@ impl Keys {
     fn on(display: Option<&str>) -> Result<Self, Error> {
         let (conn, screen) = x11rb::connect(display)?;
         let root = conn.setup().roots[screen].root;
+        conn.xinput_xi_query_version(2, 2)?.reply()?; // from 2.1 on, grabs don't stop raw events
+        let raw = xinput::EventMask { deviceid: Device::ALL_MASTER.into(), mask: vec![XIEventMask::RAW_KEY_PRESS] };
+        conn.xinput_xi_select_events(root, &[raw])?.check()?;
         Ok(Self { conn, root, taken: Vec::new() })
     }
     /// Which gamescope this X server belongs to.
@@ -395,12 +442,18 @@ impl Keys {
         }
         Ok(busy)
     }
+    /// Raw events, because they come even when a game has grabbed the whole keyboard. Then X doesn't look at
+    /// hotkeys at all. Taking the keys only keeps them away from the other programs.
     pub fn pressed(&self) -> Result<Vec<Action>, Error> {
         let mut out = Vec::new();
         while let Some(e) = self.conn.poll_for_event()? {
-            if let Event::KeyPress(e) = e {
-                let mods = u16::from(e.state) & 0xFF;
-                out.extend(self.taken.iter().find(|k| k.0 == e.detail && u16::from(k.1) == mods).map(|k| k.2));
+            if let Event::XinputRawKeyPress(e) = e {
+                let of_key = |k: &&(Keycode, ModMask, Action)| u32::from(k.0) == e.detail;
+                if e.flags.contains(KeyEventFlags::KEY_REPEAT) || !self.taken.iter().any(|k| of_key(&k)) {
+                    continue;
+                }
+                let mods = u16::from(self.conn.query_pointer(self.root)?.reply()?.mask) & 0xFF;
+                out.extend(self.taken.iter().filter(of_key).find(|k| u16::from(k.1) == mods).map(|k| k.2));
             }
         }
         Ok(out)
