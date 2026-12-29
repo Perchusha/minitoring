@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 - 2026-12-29
 
 - **A new icon**: a square tile with the line of a pulse on it, whose two peaks make an M. The settings window has it in its title bar.
 - **The files of a release say what they are**: `Minitoring-<version>-Windows-Setup.exe` and `Minitoring-<version>-SteamOS.tar.gz`, and the notes of every release begin with a table of them. Installed copies keep updating by themselves: the first release with the new names has the files under the old ones too.
