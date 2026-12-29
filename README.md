@@ -89,6 +89,7 @@ Each of the three views has its own list, and you choose what is on it.
 - The window shows the overlay as it will look in a game, so nothing is set up blindly.
 - Where this computer can't tell a reading, the window says why.
 - The window and the menu are in English and Russian. They follow the language of Windows, and the **General** page has a switch.
+- The readings are updated once a second. The **General** page can make that 0.5, 0.25 or 0.1 s, for [a little more of the processor](#what-it-costs).
 
 > [!TIP]
 > **The overlay appears only in games.** To see it on the desktop and in other programs too, choose **Everywhere** on the **Games** page of the settings.
@@ -118,7 +119,9 @@ Measured on a Ryzen 7 9800X3D and an RTX 5080 at 2560 × 1440.
 
 With the graph on and the graphics card fully loaded, a test program ran at 377 FPS instead of 379.
 
-It stays this small because the sensors are read once a second, the picture is redrawn only when a number changes, and the graph is slid along by Windows itself. When the overlay is hidden, nothing is measured.
+The table is for readings updated once a second, the way Minitoring comes. Updated more often, the numbers cost that many times more: ten times a second, Minimal takes about 0.07% instead of 0.01%. The graph's own share stays as it is.
+
+It stays this small because the sensors are read once a second unless you ask for more, the picture is redrawn only when a number changes, and the graph is slid along by Windows itself. When the overlay is hidden, nothing is measured.
 
 ## Where the numbers come from
 

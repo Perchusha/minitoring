@@ -5,14 +5,14 @@ use crate::{
     overlay_win,
     util::{now, qpc_freq},
 };
-use minitoring_core::{graph::Graph, overlay::Rect};
+use minitoring_core::{graph::Graph, motion::FADE, overlay::Rect};
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Direct3D::*, Direct3D11::*, DirectComposition::*, Dxgi::Common::*, Dxgi::IDXGIDevice};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The picture runs this far behind, so every frame is known before its place slides into view.
-const DELAY: f64 = 0.3;
+pub const DELAY: f64 = 0.3;
 const SPEED: f64 = 40.0; // px per second at 100% scaling
 
 /// Made once and kept: Windows never gives back all the memory of a drawing device, so making a new
@@ -52,6 +52,9 @@ pub struct GraphWindow {
     visual: IDCompositionVisual2,
     target: IDCompositionTarget,
     _root: IDCompositionVisual2,
+    /// How solid the whole graph is.
+    look: IDCompositionEffectGroup,
+    opacity: f32,
     pub graph: Graph,
     w: i64,
     strip_w: i64,
@@ -79,6 +82,10 @@ impl GraphWindow {
             visual.SetContent(&strip)?;
             visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
             root.AddVisual(&visual, true, None)?;
+            // nothing of it shows until it is told how solid to be: it may have to wait, or to come in softly
+            let look = comp.CreateEffectGroup()?;
+            look.SetOpacity2(0.0)?;
+            root.SetEffect(&look)?;
             target.SetRoot(&root)?;
             let graph = Graph::new(SPEED * scale as f64, r.h as usize, 1.4 * scale, 20.0);
             let mut g = Self {
@@ -89,6 +96,8 @@ impl GraphWindow {
                 visual,
                 target,
                 _root: root,
+                look,
+                opacity: 0.0,
                 graph,
                 w: r.w as i64,
                 strip_w,
@@ -107,6 +116,24 @@ impl GraphWindow {
     }
     pub fn set_visible(&self, on: bool) {
         overlay_win::set_visible(self.hwnd, on);
+    }
+    /// How solid the graph is, 0 to 1. `softly`: Windows takes it there by itself, in `FADE` seconds.
+    pub fn set_opacity(&mut self, to: f32, softly: bool) -> Result<()> {
+        if to == self.opacity {
+            return Ok(());
+        }
+        unsafe {
+            if softly {
+                let a = self.comp.CreateAnimation()?;
+                a.AddCubic(0.0, self.opacity, (to - self.opacity) / FADE as f32, 0.0, 0.0)?;
+                a.End(FADE, to)?;
+                self.look.SetOpacity(&a)?;
+            } else {
+                self.look.SetOpacity2(to)?;
+            }
+            self.opacity = to;
+            self.comp.Commit()
+        }
     }
     fn upload(&mut self, from: i64, to: i64) -> Result<()> {
         let (n, h) = ((to - from) as usize, self.graph.h);

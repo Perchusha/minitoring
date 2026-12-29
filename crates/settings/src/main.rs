@@ -522,6 +522,18 @@ impl Window {
         changed |= slider(ui, &mut self.cfg.opacity, 0..=100, 5, d.opacity, w.opacity, "%");
         changed
     }
+    /// How often the overlay reads its numbers.
+    fn refresh_row(&mut self, ui: &mut Ui) -> bool {
+        let w = self.w;
+        let size = vec2(ui.available_width(), 48.0);
+        let picked = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+            let picked = segments(ui, vec2(232.0, 36.0), &Config::REFRESH, self.cfg.refresh_ms, |ms| w.every(ms));
+            ui.add_space(8.0);
+            two_lines(ui, w.refresh, w.refresh_note);
+            picked
+        });
+        picked.inner.map(|ms| self.cfg.refresh_ms = ms).is_some()
+    }
 
     /// Whether the overlay is on, and where it shows. The last words lead to the place where that is chosen.
     fn status_line(&mut self, ui: &mut Ui) {
@@ -618,6 +630,7 @@ impl Window {
             self.w = words(&self.cfg);
             changed = true;
         }
+        changed |= self.refresh_row(ui);
         ui.add_space(14.0);
         title(ui, w.updates);
         changed |= switch_row(ui, w.auto_update, w.auto_update_note, &mut self.cfg.auto_update);
@@ -932,9 +945,11 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some(minitoring_core::update::ARG) {
         std::process::exit(update::install_newest(false).is_err() as i32);
     }
-    // with settings of its own (see CONTRIBUTING.md) it is a test copy that may run beside the real one
+    // One window only: a second start brings the first one to the front, also while that one is still on
+    // its way to the screen. With settings of its own (see CONTRIBUTING.md) it is a test copy, which may
+    // run beside the real one.
     let updated = std::env::args().any(|a| a == update::RESTARTED); // the window of the old version may still be closing
-    if system::test_dir().is_none() && !updated && system::focus_existing() {
+    if !system::is_only(updated) || (system::test_dir().is_none() && !updated && system::focus_existing()) {
         return Ok(());
     }
     let welcome = !Config::load(&system::config_path()).welcomed;

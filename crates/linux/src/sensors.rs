@@ -2,6 +2,7 @@
 use minitoring_core::{
     config::Metrics,
     overlay::Readings,
+    past::Past,
     status::{Status, Why},
 };
 use std::{
@@ -20,12 +21,10 @@ pub struct Sensors {
     cpu_temp: Option<PathBuf>,
     cpu_energy: Option<PathBuf>,
     gpu: Option<Gpu>,
-    ticks: Vec<Ticks>,
-    ticks_time: f64,
-    /// Load of the processor and of its busiest core, from the last time it was worked out.
-    loads: (Option<f32>, Option<f32>),
-    /// When the energy meter was read, and what it said in µJ.
-    energy: Option<(f64, u64)>,
+    // Loads and watts are averages over about the last second, however often they are asked for.
+    ticks: Past<Vec<Ticks>>,
+    /// What the energy meter said, in µJ.
+    energy: Past<u64>,
 }
 struct Gpu {
     dev: PathBuf,
@@ -86,13 +85,11 @@ impl Sensors {
             cpu_temp,
             cpu_energy: number(&energy).map(|_| energy),
             gpu,
-            ticks: Vec::new(),
-            ticks_time: now,
-            loads: (None, None),
-            energy: None,
+            ticks: Past::default(),
+            energy: Past::default(),
             root: root.to_path_buf(),
         };
-        s.ticks = s.read_ticks();
+        s.ticks.look(now, s.read_ticks());
         s
     }
     /// What this computer doesn't tell, for the settings window to explain.
@@ -119,27 +116,20 @@ impl Sensors {
     pub fn read(&mut self, m: &Metrics, now: f64) -> Readings {
         let mut r = Readings::default();
         if m.load || m.core {
-            // over a few milliseconds a core is either idle or at 100%, and that says nothing
-            if now - self.ticks_time > 0.5 {
-                let new = self.read_ticks();
-                if new.len() == self.ticks.len() {
-                    let mut loads = self.ticks.iter().zip(&new).map(|(a, b)| load(*a, *b));
-                    self.loads = (loads.next().flatten(), loads.flatten().reduce(f32::max));
-                }
-                self.ticks = new;
-                self.ticks_time = now;
+            let new = self.read_ticks();
+            if let Some((_, old)) = self.ticks.look(now, new.clone()).filter(|(_, old)| old.len() == new.len()) {
+                let mut loads = old.iter().zip(&new).map(|(a, b)| load(*a, *b));
+                (r.cpu.load, r.core) = (loads.next().flatten(), loads.flatten().reduce(f32::max));
             }
-            (r.cpu.load, r.core) = self.loads;
         }
         if m.temp {
             r.cpu.temp = self.cpu_temp.as_deref().and_then(number).map(|v| (v / 1000.0) as f32);
         }
         if m.power {
-            if let Some(uj) = self.cpu_energy.as_deref().and_then(number) {
-                let new = (now, uj as u64);
-                // the meter starts from zero now and then: skip that second
-                if let Some((t, old)) = self.energy.replace(new).filter(|o| o.1 <= new.1 && now - o.0 > 0.1 && now - o.0 < 5.0) {
-                    r.cpu.power = Some(((new.1 - old) as f64 / 1e6 / (now - t)) as f32);
+            if let Some(uj) = self.cpu_energy.as_deref().and_then(number).map(|uj| uj as u64) {
+                // the meter starts from zero now and then: skip that second, and a look too old to trust
+                if let Some((ago, old)) = self.energy.look(now, uj).filter(|(ago, old)| *old <= uj && *ago < 5.0) {
+                    r.cpu.power = Some(((uj - old) as f64 / 1e6 / ago) as f32);
                 }
             }
         }
@@ -199,7 +189,7 @@ mod tests {
         assert_eq!((r.cpu.temp, r.cpu.power), (Some(58.25), Some(65.0)));
         assert_eq!((r.gpu.temp, r.gpu.load, r.gpu.power), (Some(63.0), Some(98.0), Some(220.0)));
         assert_eq!((r.clock, r.vram, r.ram), (Some(2970.0), Some(2.0), Some(8.0)));
-        assert_eq!(s.read(&ALL, 12.1).core, Some(100.0)); // too soon for a new one
+        assert_eq!(s.read(&ALL, 12.1).core, Some(100.0)); // a look right after tells the same second or two
         assert_eq!(s.read(&Metrics::NOTHING, 13.0), Readings::default());
         // a meter that is there but can't be read, and a card that doesn't tell its watts
         put("sys/class/powercap/intel-rapl:0/energy_uj", "");

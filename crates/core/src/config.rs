@@ -120,6 +120,8 @@ pub struct Config {
     pub font_px: u32,
     /// Background density, 0 to 100.
     pub opacity: u32,
+    /// How often the numbers are read and written anew, in ms: one of `Config::REFRESH`.
+    pub refresh_ms: u32,
     /// Also show the overlay when the active window is not a game.
     pub on_desktop: bool,
     pub autostart: bool,
@@ -141,6 +143,7 @@ impl Default for Config {
             place: Place::Left,
             font_px: 13,
             opacity: 80,
+            refresh_ms: 1000,
             on_desktop: false,
             autostart: true,
             auto_update: true,
@@ -154,6 +157,8 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The slowest first. More often than ten times a second nobody could read the numbers.
+    pub const REFRESH: [u32; 4] = [1000, 500, 250, 100];
     pub fn metrics(&self) -> &Metrics {
         match self.view {
             View::Minimal => &self.views.minimal,
@@ -171,6 +176,9 @@ impl Config {
     fn sane(mut self) -> Self {
         self.font_px = self.font_px.clamp(9, 40);
         self.opacity = self.opacity.min(100);
+        if !Self::REFRESH.contains(&self.refresh_ms) {
+            self.refresh_ms = Self::default().refresh_ms;
+        }
         self
     }
     /// A missing file gives the defaults; a damaged one is kept beside as `.bad`, never silently lost.
@@ -239,9 +247,10 @@ mod tests {
         let d = dir("bad");
         fs::create_dir_all(&d).unwrap();
         let p = d.join("config.toml");
-        fs::write(&p, "view = \"graph\"\nfont_px = 900\n").unwrap();
+        fs::write(&p, "view = \"graph\"\nfont_px = 900\nrefresh_ms = 7\n").unwrap();
         let c = Config::load(&p);
         assert_eq!((c.view, c.font_px, c.opacity), (View::Graph, 40, 80));
+        assert_eq!(c.refresh_ms, 1000, "a rate that can't be chosen gives the usual one");
         fs::write(&p, "view = [[[").unwrap();
         assert_eq!(Config::load(&p).view, View::Minimal);
         assert!(d.join("config.toml.bad").exists());

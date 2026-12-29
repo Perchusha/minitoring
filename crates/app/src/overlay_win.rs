@@ -134,14 +134,16 @@ pub fn put_above(windows: &[HWND], game: HWND) {
 
 pub struct OverlayWindow {
     pub hwnd: HWND,
+    /// Where its picture belongs. On the way in and out, and while it changes its shape, the window is
+    /// somewhere near.
     pub at: POINT,
 }
 impl OverlayWindow {
     pub fn new() -> Result<Self> {
         Ok(Self { hwnd: create(WINDOW_EX_STYLE(0))?, at: POINT::default() })
     }
-    pub fn show_picture(&mut self, cv: &Canvas, at: POINT) -> Result<()> {
-        self.at = at;
+    /// Puts the picture on screen at `at`, `alpha` of 255 as solid.
+    pub fn show_picture(&self, cv: &Canvas, at: POINT, alpha: u8) -> Result<()> {
         unsafe {
             let dc = CreateCompatibleDC(None);
             let head = BITMAPINFOHEADER {
@@ -161,7 +163,7 @@ impl OverlayWindow {
             let old = SelectObject(dc, bmp.into());
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
-                SourceConstantAlpha: 255,
+                SourceConstantAlpha: alpha,
                 AlphaFormat: AC_SRC_ALPHA as u8,
                 ..Default::default()
             };

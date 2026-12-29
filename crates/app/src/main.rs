@@ -33,12 +33,13 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const TICK: usize = 1; // once a second: sensors and text
+const TICK: usize = 1; // as often as the settings say, once a second unless changed: sensors and text
 const GRAPH: usize = 2; // ten times a second: hand new frames to the graphs
 const FOLLOW: usize = 4; // only while a game window is being dragged
 const TRAY: usize = 6; // until the icon could be added
 const UPDATE: usize = 5; // now and then: is it time to look for a new version?
 const KEYS_BACK: usize = 3; // take the hotkeys back if the settings window died while picking one
+const MOTION: usize = 7; // only while an overlay is on its way: in or out, into a new picture or shape
 
 const SETTINGS_EXE: &str = "minitoring-settings.exe";
 
@@ -97,9 +98,16 @@ struct App {
     learned: Vec<games::Rule>,
     /// Have the open windows been searched for games since the rules changed?
     searched: bool,
-    ticks: u32,
+    /// When Windows is asked again whether the active program is a game after all.
+    ask_again: f64,
     queue: Vec<Frame>,
     graph_on: bool,
+    /// When the graphs last got their frames; how often they came too late to be drawn in time, the worst
+    /// delay, and when that is written down.
+    fed: f64,
+    late: (u32, f64, f64),
+    /// How often the numbers are read now, in ms; 0 while they are not read at all.
+    tick_ms: u32,
     sim: Option<Sim>,
 }
 /// Made-up frames for trying the look without a game: `--sim 144`.
@@ -198,19 +206,17 @@ impl App {
     fn apply(&mut self) {
         let on = self.cfg.visible;
         self.update_tray();
-        unsafe {
-            if on {
-                SetTimer(Some(self.main), TICK, 1000, None);
-            } else {
-                let _ = KillTimer(Some(self.main), TICK);
-            }
-        }
         if !on {
-            self.games.clear();
+            let _ = unsafe { KillTimer(Some(self.main), TICK) };
+            self.tick_ms = 0;
+            // they slide out of sight first; `settle` lets go of them after that
+            for g in &mut self.games {
+                g.show(false, &mut self.device);
+            }
             self.desktop.show(false, &mut self.device);
-            self.desktop.drop_graph();
             (self.pid, self.candidate, self.searched) = (0, None, false);
             self.path.clear();
+            self.keep_moving();
             return self.listen();
         }
         if self.sensors.is_none() {
@@ -332,6 +338,9 @@ impl App {
 
     /// Puts every overlay where it belongs, with the latest readings. `raise`: the active window has changed.
     fn refresh(&mut self, raise: bool) {
+        if !self.cfg.visible {
+            return; // the last ones may still be on their way out
+        }
         let mut in_sight = false;
         for g in &mut self.games {
             let active = g.pid == self.pid;
@@ -351,7 +360,42 @@ impl App {
             self.desktop.stack(true, raise);
         }
         self.desktop.show(desktop, &mut self.device);
+        self.keep_moving();
         self.listen();
+        self.pace();
+    }
+    /// The numbers are read as often as the settings say while an overlay shows them. Waiting for a game,
+    /// a look around once a second is enough.
+    fn pace(&mut self) {
+        let ms = if self.monitors().any(|m| m.shown) { self.cfg.refresh_ms } else { 1000 };
+        if std::mem::replace(&mut self.tick_ms, ms) != ms {
+            unsafe { SetTimer(Some(self.main), TICK, ms, None) };
+        }
+    }
+    /// Starts the steps of whatever is on its way now.
+    fn keep_moving(&mut self) {
+        if self.monitors().any(|m| m.moving()) {
+            // as often as Windows wakes a program up: about 64 times a second
+            unsafe { SetTimer(Some(self.main), MOTION, 10, None) };
+        } else {
+            self.settle();
+        }
+    }
+    /// The next step of every overlay that is on its way.
+    fn step(&mut self) {
+        let going = self.monitors().filter(|m| m.moving()).fold(false, |going, m| m.paint() | going);
+        if !going {
+            self.settle();
+        }
+    }
+    /// Everything has arrived.
+    fn settle(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.main), MOTION) };
+        if !self.cfg.visible {
+            // hidden, and out of sight by now: nothing is kept
+            self.games.clear();
+            self.desktop.drop_graph();
+        }
     }
     /// Starts or stops listening to frame events: only games on screen and programs that may be one are
     /// counted. Without any, nothing is listened to at all.
@@ -403,6 +447,7 @@ impl App {
 
     /// Moves new frames into the statistics and the graphs.
     fn collect(&mut self) {
+        self.watch_the_clock();
         if let Some(s) = &mut self.sim {
             self.queue.clear();
             let end = now();
@@ -433,6 +478,21 @@ impl App {
         }
     }
 
+    /// The graph draws each frame a little before its place comes into view. If this program is kept
+    /// waiting for longer than that, the line shows up in pieces: worth a line in the log, now and then.
+    fn watch_the_clock(&mut self) {
+        let t = now();
+        let waited = t - std::mem::replace(&mut self.fed, t);
+        // a longer wait is a computer that slept
+        if self.graph_on && (graph_win::DELAY..10.0).contains(&waited) {
+            self.late = (self.late.0 + 1, self.late.1.max(waited), self.late.2);
+        }
+        if self.late.0 > 0 && t >= self.late.2 {
+            log(&format!("graph: kept waiting {} times, up to {:.0} ms", self.late.0, self.late.1 * 1000.0));
+            self.late = (0, 0.0, t + 60.0);
+        }
+    }
+
     fn tick(&mut self) {
         self.collect();
         self.check_windows();
@@ -442,8 +502,8 @@ impl App {
         } else if self.kind == Kind::Game && exists(self.window) {
             self.attach(self.pid, self.window, &self.path.clone(), Frames::default());
         }
-        self.ticks += 1;
-        if self.kind == Kind::Unknown && self.ticks.is_multiple_of(10) {
+        if self.kind == Kind::Unknown && now() >= self.ask_again {
+            self.ask_again = now() + 10.0;
             self.kind = self.kind_of(&self.path); // Windows may have recognised it by now
             if self.kind == Kind::Game {
                 let frames = self.candidate.take().unwrap_or_default();
@@ -603,6 +663,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER if wp.0 == TICK => drop(with(|a| a.tick())),
         WM_TIMER if wp.0 == GRAPH => drop(with(|a| a.collect())),
         WM_TIMER if wp.0 == FOLLOW => drop(with(|a| a.follow())),
+        WM_TIMER if wp.0 == MOTION => drop(with(|a| a.step())),
         WM_TIMER if wp.0 == TRAY => drop(with(|a| a.update_tray())),
         WM_TIMER if wp.0 == UPDATE => {
             SetTimer(Some(h), UPDATE, 10 * 60_000, None); // the first time comes sooner
@@ -741,6 +802,9 @@ fn main() {
             task::relaunch_elevated();
             return;
         }
+        // Like Task Manager: a game that keeps every core busy must not keep the numbers and the graph
+        // waiting. There is little to do each time, so nothing is taken from the game.
+        let _ = SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
         log_start();
         if !elevated {
             log("no administrator rights: no FPS and no CPU temperature");
@@ -804,9 +868,12 @@ fn main() {
             last_app: String::new(),
             learned: Vec::new(),
             searched: false,
-            ticks: 0,
+            ask_again: 0.0,
             queue: Vec::new(),
             graph_on: false,
+            fed: 0.0,
+            late: (0, 0.0, 0.0),
+            tick_ms: 0,
             sim,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));

@@ -6,12 +6,14 @@ use crate::{
     util::*,
 };
 use minitoring_core::{
-    config::{Config, Metrics},
+    canvas::Canvas,
+    config::{Config, Metrics, Place},
+    motion::{self, Morph, Slide},
     overlay::*,
     stats::FrameStats,
 };
 use windows::core::Result;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 
 /// The frames of one program.
 #[derive(Default)]
@@ -73,16 +75,32 @@ impl Frames {
     }
 }
 
+/// The graph has not been put anywhere yet.
+const NOWHERE: (i32, f32) = (i32::MIN, 0.0);
+
 pub struct Monitor {
     /// The game it belongs to; 0 for the one on the desktop.
     pub pid: u32,
     pub path: String,
     pub window: HWND,
+    /// Whether it should be in sight. `there` tells how much of it is: it slides in and out.
     pub shown: bool,
+    there: f32,
+    slide: Option<Slide>,
     frames: Frames,
     graph: Option<(GraphWindow, Rect)>,
+    /// How far above its place the graph was put last, and how solid.
+    graph_look: (i32, f32),
     overlay: OverlayWindow,
     scene: Option<Scene>,
+    /// The next `update` draws the picture again even if the scene is the same.
+    stale: bool,
+    /// The picture of `scene`, and how the one before it is changing into it.
+    picture: Option<Canvas>,
+    change: Option<Morph>,
+    /// What the picture hangs in and at which side. Only there can the last one be seen changing.
+    home: Option<(RECT, Place)>,
+    scale: f32,
     room: Room,
     size: (i32, i32),
     /// After a failure the graph is made again, but not before this time.
@@ -95,10 +113,18 @@ impl Monitor {
             path: path.to_string(),
             window,
             shown: false,
+            there: 0.0,
+            slide: None,
             frames,
             graph: None,
+            graph_look: NOWHERE,
             overlay: OverlayWindow::new()?,
             scene: None,
+            stale: false,
+            picture: None,
+            change: None,
+            home: None,
+            scale: 1.0,
             room: Room::default(),
             size: (0, 0),
             graph_wait: 0.0,
@@ -109,11 +135,11 @@ impl Monitor {
     }
     /// The next `update` draws everything again.
     pub fn redraw(&mut self) {
-        self.scene = None;
+        self.stale = true;
     }
     pub fn drop_graph(&mut self) {
         self.graph = None;
-        self.scene = None;
+        self.stale = true;
     }
     /// Moves new frames into the statistics and the graph.
     pub fn collect(&mut self, queue: &[Frame], device: &mut Option<Device>) {
@@ -143,64 +169,132 @@ impl Monitor {
         self.frames.fill(&mut r, cfg.metrics());
         self.room.update(&r, now());
         let scene = Scene::new(cfg, &r, &self.room, area.scale);
-        if self.scene.as_ref() == Some(&scene) {
+        if !self.stale && self.scene.as_ref() == Some(&scene) {
             return self.follow(cfg, area);
         }
         let p = scene.draw();
-        self.size = (p.canvas.w as i32, p.canvas.h as i32);
-        let at = area.origin(cfg.place, self.size.0);
-        if let Err(e) = self.overlay.show_picture(&p.canvas, at) {
-            log(&format!("draw: {e}"));
+        let size = (p.canvas.w as i32, p.canvas.h as i32);
+        let at = area.origin(cfg.place, size.0);
+        let home = Some((area.rect, cfg.place));
+        // the last picture can be seen changing only where it is: in sight, and hanging in the same place
+        let in_place = self.there > 0.0 && home == self.home;
+        let before = self.change.take();
+        if let (Some(old), Some(was)) = (self.picture.take().filter(|_| in_place), &self.scene) {
+            self.change = Morph::next(before, (&old, was, self.overlay.at.x), (&p.canvas, &scene, at.x), now());
         }
-        self.scene = Some(scene);
+        (self.size, self.overlay.at, self.picture) = (size, at, Some(p.canvas));
+        (self.home, self.scale, self.scene, self.stale) = (home, area.scale, Some(scene), false);
         match (p.graph, &mut self.graph) {
-            (Some(r), Some((g, old))) if (r.w, r.h) == (old.w, old.h) => {
-                g.place(at, r);
-                *old = r;
+            (Some(r), Some((_, old))) if (r.w, r.h) == (old.w, old.h) => {
+                if *old != r {
+                    (*old, self.graph_look) = (r, NOWHERE);
+                }
             }
             (Some(r), _) => {
-                self.graph = None;
-                if now() < self.graph_wait {
-                    return;
-                }
-                let scale = area.scale * cfg.font_px as f32 / 13.0;
-                let made = device.take().map_or_else(Device::new, Ok);
-                *device = made.as_ref().ok().cloned();
-                match made.and_then(|d| GraphWindow::new(d, at, r, scale)) {
-                    Ok(g) => {
-                        g.set_visible(self.shown);
-                        self.graph = Some((g, r));
-                    }
-                    Err(e) => {
-                        *device = None;
-                        self.graph_wait = now() + 30.0;
-                        log(&format!("graph window: {e}"));
+                (self.graph, self.graph_look) = (None, NOWHERE);
+                if now() >= self.graph_wait {
+                    let scale = area.scale * cfg.font_px as f32 / 13.0;
+                    let made = device.take().map_or_else(Device::new, Ok);
+                    *device = made.as_ref().ok().cloned();
+                    match made.and_then(|d| GraphWindow::new(d, at, r, scale)) {
+                        Ok(g) => {
+                            g.set_visible(self.shown || self.there > 0.0);
+                            self.graph = Some((g, r));
+                        }
+                        Err(e) => {
+                            *device = None;
+                            self.graph_wait = now() + 30.0;
+                            log(&format!("graph window: {e}"));
+                        }
                     }
                 }
             }
             (None, _) => self.graph = None,
         }
+        self.paint();
+    }
+    /// Is it on its way somewhere: into sight or out of it, into a new picture or a new shape?
+    pub fn moving(&self) -> bool {
+        self.slide.is_some() || self.change.is_some()
+    }
+    /// Puts the overlay on screen as it is at this moment. Returns whether it is still on its way.
+    pub fn paint(&mut self) -> bool {
+        let t = now();
+        if let Some(s) = &self.slide {
+            let (there, over) = s.at(t);
+            self.there = there;
+            if over {
+                self.slide = None;
+            }
+        }
+        let Some(to) = &self.picture else {
+            self.slide = None;
+            return false;
+        };
+        let home = self.overlay.at;
+        let step = self.change.as_ref().and_then(|m| Some((m.at(t)?, m.left(home.x))));
+        if step.is_none() {
+            self.change = None;
+        }
+        let in_shape = step.is_none();
+        // it slides out from under the top edge, and back under it
+        let up = motion::rise(self.there, self.scale);
+        let (cv, left) = step.as_ref().map_or((to, home.x), |(cv, left)| (cv, *left));
+        if let Err(e) = self.overlay.show_picture(cv, POINT { x: left, y: home.y - up }, (self.there * 255.0).round() as u8) {
+            log(&format!("draw: {e}"));
+        }
+        // the graph comes along, but waits out of sight while the box changes its shape
+        let look = (up, if in_shape { self.there } else { 0.0 });
+        if let Some((g, r)) = self.graph.as_mut().filter(|_| look != self.graph_look) {
+            g.place(POINT { x: home.x, y: home.y - up }, *r);
+            // back after a new shape it comes up softly, by itself
+            let back = self.graph_look.1 == 0.0 && self.there == 1.0 && self.graph_look != NOWHERE;
+            if let Err(e) = g.set_opacity(look.1, back) {
+                log(&format!("graph: {e}"));
+            }
+        }
+        self.graph_look = look;
+        if !self.shown && self.there == 0.0 {
+            // out of sight: the windows can go
+            self.overlay.set_visible(false);
+            if let Some((g, _)) = &self.graph {
+                g.set_visible(false);
+            }
+        }
+        self.moving()
     }
     /// Moves the overlay to where it belongs now, without drawing it again.
     pub fn follow(&mut self, cfg: &Config, area: &Area) {
         let at = area.origin(cfg.place, self.size.0);
-        if at != self.overlay.at {
-            self.overlay.move_to(at);
-            if let Some((g, r)) = &self.graph {
-                g.place(at, *r);
-            }
+        (self.home, self.scale) = (Some((area.rect, cfg.place)), area.scale);
+        if at == self.overlay.at {
+            return;
+        }
+        if self.moving() {
+            // the next step takes everything there
+            (self.overlay.at, self.graph_look) = (at, NOWHERE);
+            return;
+        }
+        self.overlay.move_to(at);
+        if let Some((g, r)) = &self.graph {
+            g.place(at, *r);
         }
     }
     pub fn show(&mut self, on: bool, device: &mut Option<Device>) {
-        if self.shown != on {
-            self.shown = on;
-            if on {
-                self.frames.stats.pause(); // nobody counted while it was hidden
-                self.advance(false, device); // and the graph stood still
-            }
-            self.overlay.set_visible(on);
+        if self.shown == on {
+            return;
+        }
+        self.shown = on;
+        if on {
+            self.frames.stats.pause(); // nobody counted while it was hidden
+            self.advance(false, device); // and the graph stood still
+        }
+        self.slide = Some(Slide::new(self.there, on, now()));
+        self.paint(); // as it is at the start of the way, before the windows can be seen
+        if on {
+            self.overlay.set_visible(true);
             if let Some((g, _)) = &self.graph {
-                g.set_visible(on);
+                g.set_visible(true);
             }
         }
     }

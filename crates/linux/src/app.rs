@@ -9,10 +9,11 @@ use crate::{
     x11::{Action, Error, Frame, Keys, Message, X},
 };
 use minitoring_core::{
-    canvas::over,
+    canvas::{over, Canvas},
     config::{Config, Place},
     games::{file_name, set_rule, Kind},
     graph::Graph,
+    motion::{rise, Morph, Slide},
     overlay::*,
     status::{Status, Why},
     update,
@@ -20,9 +21,13 @@ use minitoring_core::{
 };
 use std::{collections::HashMap, fs, path::Path, path::PathBuf, process::ExitCode, time::SystemTime};
 
+/// How often it looks at what has changed around it: the games, the settings, a new version. The numbers
+/// are read as often as the settings say.
 const TICK_S: f64 = 1.0;
 /// How often the graph moves.
 const GRAPH_S: f64 = 1.0 / 30.0;
+/// How often the overlay is drawn while it is on its way: into sight, into a new picture or a new shape.
+const MOVE_S: f64 = 1.0 / 60.0;
 /// How often the frames that X has counted are picked up. They carry their own time, so this can be slow.
 const FRAMES_S: f64 = 0.1;
 /// The graph runs this far behind, so that every frame is known before its place slides into view.
@@ -128,6 +133,17 @@ struct App {
     target: Option<Target>,
     scene: Option<Scene>,
     picture: Option<Picture>,
+    /// How the picture before is changing into `picture`.
+    change: Option<Morph>,
+    /// How much of the overlay is in sight, 0 to 1, and its way in or out while that lasts.
+    there: f32,
+    slide: Option<Slide>,
+    /// Where `picture` begins on the screen, what it hangs in and at which side, and how large things are there.
+    at: (i32, i32),
+    home: Option<(Rect, Place)>,
+    scale: f32,
+    /// When the next step of the way is due.
+    next_move: f64,
     graph: Option<Graph>,
     room: Room,
     verbose: bool,
@@ -174,6 +190,13 @@ impl App {
             target: None,
             scene: None,
             picture: None,
+            change: None,
+            there: 0.0,
+            slide: None,
+            at: (0, 0),
+            home: None,
+            scale: 1.0,
+            next_move: 0.0,
             graph: None,
             room: Room::default(),
             verbose,
@@ -297,10 +320,30 @@ impl App {
             self.x.stop_counting()?;
         }
         if new.is_none() {
-            self.x.hide()?;
-            self.scene = None;
+            self.leave()?;
         }
         Ok(())
+    }
+    /// Nothing to show: the overlay slides out of sight, and then its window goes.
+    fn leave(&mut self) -> Result<(), Error> {
+        if self.there > 0.0 && self.picture.is_some() {
+            self.slide_to(false);
+            return Ok(());
+        }
+        (self.scene, self.picture, self.change, self.slide) = (None, None, None, None);
+        self.x.hide()
+    }
+    /// Sets out into sight or out of it, unless it is there or on that way already.
+    fn slide_to(&mut self, show: bool) {
+        let on_the_way = self.slide.as_ref().map(|s| s.shows());
+        let arrived = on_the_way.is_none() && self.there == if show { 1.0 } else { 0.0 };
+        if on_the_way != Some(show) && !arrived {
+            (self.slide, self.next_move) = (Some(Slide::new(self.there, show, now())), now());
+        }
+    }
+    /// Is it on its way somewhere: into sight or out of it, into a new picture or a new shape?
+    fn moving(&self) -> bool {
+        self.slide.is_some() || self.change.is_some()
     }
 
     fn collect(&mut self, queue: Vec<Frame>) -> Result<(), Error> {
@@ -355,15 +398,23 @@ impl App {
         self.show(t, Scene::new(&self.cfg, &r, &self.room, t.scale))
     }
     fn show(&mut self, t: Target, scene: Scene) -> Result<(), Error> {
+        let home = Some((t.area, self.cfg.place));
         let same = self.scene.as_ref() == Some(&scene);
         if !same {
-            self.picture = Some(scene.draw());
-            self.scene = Some(scene);
+            let p = scene.draw();
+            let left = t.origin(self.cfg.place, p.canvas.w as i32).0;
+            // the last picture can be seen changing only where it is: in sight, and hanging in the same place
+            let in_place = self.there > 0.0 && home == self.home;
+            let before = self.change.take();
+            if let (Some(old), Some(was)) = (self.picture.take().filter(|_| in_place), &self.scene) {
+                self.change = Morph::next(before, (&old.canvas, was, self.at.0), (&p.canvas, &scene, left), now());
+            }
+            (self.picture, self.scene) = (Some(p), Some(scene));
         }
         let Some(p) = &self.picture else { return Ok(()) };
-        let (w, h) = (p.canvas.w as i32, p.canvas.h as i32);
-        let (x, y) = t.origin(self.cfg.place, w);
-        let moved = self.x.place(Rect { x, y, w, h })?;
+        let at = t.origin(self.cfg.place, p.canvas.w as i32);
+        let moved = at != self.at || home != self.home;
+        (self.at, self.home, self.scale) = (at, home, t.scale);
         match (p.graph, &self.graph) {
             (Some(r), Some(g)) if g.h == r.h as usize => {}
             (Some(r), _) => {
@@ -372,17 +423,52 @@ impl App {
             }
             (None, _) => self.graph = None,
         }
-        if self.x.show()? || moved || !same {
-            self.x.draw(Rect { x: 0, y: 0, w, h }, &self.with_graph(Rect { x: 0, y: 0, w, h }))?;
+        self.slide_to(true);
+        if !same || moved {
+            self.paint()?;
         }
         Ok(())
     }
+    /// Puts the overlay on screen as it is at this moment: the picture, or what is on the way to it, as
+    /// far in sight as it has come.
+    fn paint(&mut self) -> Result<(), Error> {
+        let t = now();
+        self.next_move = t + MOVE_S;
+        if let Some(s) = &self.slide {
+            let (there, over) = s.at(t);
+            self.there = there;
+            if over {
+                self.slide = None;
+            }
+        }
+        let Some(p) = self.picture.as_ref().filter(|_| self.there > 0.0 || self.slide.is_some()) else {
+            // out of sight: the window can go
+            (self.scene, self.picture, self.change, self.slide) = (None, None, None, None);
+            return self.x.hide();
+        };
+        // asked first: a box that has arrived by now is drawn once more, as the new picture itself
+        let step = self.change.as_ref().and_then(|m| Some((m.at(t)?, m.left(self.at.0))));
+        if step.is_none() {
+            self.change = None;
+        }
+        let (cv, left) = step.as_ref().map_or((&p.canvas, self.at.0), |(cv, left)| (cv, *left));
+        let all = Rect { x: 0, y: 0, w: cv.w as i32, h: cv.h as i32 };
+        // it slides out from under the top edge, and back under it
+        self.x.place(Rect { x: left, y: self.at.1 - rise(self.there, self.scale), ..all })?;
+        self.x.show()?;
+        // the graph waits out of sight while the box changes its shape
+        let mut px = if step.is_some() { cv.px.clone() } else { self.with_graph(all) };
+        if self.there < 1.0 {
+            px = Canvas { w: cv.w, h: cv.h, px }.dimmed(self.there).px;
+        }
+        self.x.draw_all(&px)
+    }
     /// The part `r` of the picture, with the graph as it is now.
     fn with_graph(&self, r: Rect) -> Vec<u32> {
-        let Some(p) = &self.picture else { return Vec::new() };
-        let row = |y: i32| (y as usize * p.canvas.w + r.x as usize)..(y as usize * p.canvas.w + (r.x + r.w) as usize);
-        let mut out: Vec<u32> = (r.y..r.y + r.h).flat_map(|y| &p.canvas.px[row(y)]).copied().collect();
-        if let (Some(g), Some(at)) = (&self.graph, p.graph) {
+        let Some(cv) = self.picture.as_ref().map(|p| &p.canvas) else { return Vec::new() };
+        let row = |y: i32| (y as usize * cv.w + r.x as usize)..(y as usize * cv.w + (r.x + r.w) as usize);
+        let mut out: Vec<u32> = (r.y..r.y + r.h).flat_map(|y| &cv.px[row(y)]).copied().collect();
+        if let (Some(g), Some(at)) = (&self.graph, self.picture.as_ref().and_then(|p| p.graph)) {
             let mut line = Vec::new();
             g.draw(g.column_at(now() - DELAY) - at.w as i64, at.w as usize, &mut line);
             for (i, s) in line.iter().enumerate().filter(|(_, s)| **s != 0) {
@@ -393,6 +479,10 @@ impl App {
         out
     }
     fn move_graph(&self) -> Result<(), Error> {
+        // on its way into sight or into a new shape the whole overlay is drawn at every step
+        if self.slide.is_some() || self.there < 1.0 || self.change.is_some() {
+            return Ok(());
+        }
         match (self.target, self.picture.as_ref().and_then(|p| p.graph)) {
             (Some(t), Some(at)) if t.game != 0 => self.x.draw(at, &self.with_graph(at)),
             _ => Ok(()),
@@ -452,8 +542,13 @@ impl App {
         true
     }
 
+    /// How long the numbers stay before they are read again, in seconds.
+    fn every(&self) -> f64 {
+        self.cfg.refresh_ms as f64 / 1000.0
+    }
     fn run(&mut self) -> Result<(), Error> {
         let mut next_tick = now();
+        let mut next_look = now();
         let mut next_step = now();
         // game mode has no place for windows and messages
         if self.tray.is_some() {
@@ -490,10 +585,13 @@ impl App {
                 self.cfg.save(&self.file)?;
                 self.file_time = self.modified();
             }
-            if moved || changed || now() >= next_tick {
-                if now() >= next_tick {
+            let t = now();
+            if moved || changed || t >= next_tick {
+                if t >= next_tick {
                     self.tick()?;
                     next_tick = (next_tick + TICK_S).max(now());
+                    // a tick reads the numbers too: the looks between two ticks are counted from it
+                    next_look = t + self.every();
                 } else {
                     self.retarget()?;
                     self.update()?;
@@ -502,6 +600,12 @@ impl App {
                     let app = self.last_app.as_ref().map(|(path, game)| (file_name(path).to_string(), *game));
                     t.update(&self.cfg, app);
                 }
+            } else if self.target.is_some() && t >= next_look {
+                self.update()?;
+                next_look = (next_look + self.every()).max(now());
+            }
+            if self.moving() && now() >= self.next_move {
+                self.paint()?;
             }
             let graph = self.target.is_some_and(|t| t.game != 0) && self.graph.is_some();
             if now() >= next_step {
@@ -517,7 +621,10 @@ impl App {
             if !counting {
                 fds.push(self.x.fd());
             }
-            wait(&fds, if counting || graph { next_step.min(next_tick) } else { next_tick } - now());
+            // the numbers may be wanted more often than once a second, but only while they are in sight
+            let next_tick = if self.target.is_some() { next_tick.min(next_look) } else { next_tick };
+            let next = if counting || graph { next_step.min(next_tick) } else { next_tick };
+            wait(&fds, if self.moving() { next.min(self.next_move) } else { next } - now());
         }
     }
 }

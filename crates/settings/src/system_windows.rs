@@ -12,6 +12,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::ExtractIconExW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -86,6 +87,33 @@ pub fn focus_existing() -> bool {
         let _ = SetForegroundWindow(h);
         true
     }
+}
+/// Is this the only settings window? Another one may be open or, after two quick clicks on the icon, still
+/// on its way to the screen: that one is brought to the front, and this one has nothing to do.
+/// `closing`: the other one is the old version, which an update is replacing right now.
+pub fn is_only(closing: bool) -> bool {
+    use std::hash::{Hash, Hasher};
+    // a test copy has a name of its own, so that it can run beside the real one
+    let name = test_dir().map_or("MinitoringSettings".to_string(), |d| {
+        let mut h = std::hash::DefaultHasher::new();
+        d.hash(&mut h);
+        format!("MinitoringSettings-{:x}", h.finish())
+    });
+    let name = wide(&name);
+    for _ in 0..50 {
+        unsafe {
+            let Ok(mine) = CreateMutexW(None, false, PCWSTR(name.as_ptr())) else { return true };
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                return true; // it is kept until this program ends
+            }
+            let _ = CloseHandle(mine);
+        }
+        if !closing && focus_existing() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    closing // an old version that never left is replaced all the same
 }
 /// Height that is free of the taskbar, in the units the window library uses.
 pub fn work_height() -> f32 {

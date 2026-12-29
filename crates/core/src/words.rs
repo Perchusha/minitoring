@@ -107,6 +107,12 @@ words! {
     size_and_background: "Size and background", "Размер и фон";
     font_size: "Font size", "Размер шрифта";
     opacity: "Background opacity", "Плотность фона";
+    refresh: "Update readings every", "Обновлять показания каждые";
+    refresh_note: "More often costs a little more CPU", "Чем чаще, тем чуть больше нагрузка";
+    every_1: "1 s", "1 с";
+    every_05: "0.5 s", "0,5 с";
+    every_025: "0.25 s", "0,25 с";
+    every_01: "0.1 s", "0,1 с";
 
     // the games page
     where_title: "Show the overlay", "Где показывать оверлей";
@@ -204,6 +210,15 @@ impl Words {
     }
     pub fn place(&self, p: Place) -> &'static str {
         [self.left, self.center, self.right][p as usize]
+    }
+    /// One of `Config::REFRESH`, in ms.
+    pub fn every(&self, ms: u32) -> &'static str {
+        match ms {
+            500 => self.every_05,
+            250 => self.every_025,
+            100 => self.every_01,
+            _ => self.every_1,
+        }
     }
     /// The languages call themselves by their own names, whatever the window is in.
     pub fn language_name(&self, l: Language) -> &'static str {
