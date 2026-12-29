@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A new icon**: a square tile with the line of a pulse on it, whose two peaks make an M. The settings window has it in its title bar.
+
 ## 0.5.0 - 2026-12-29
 
 The settings window was reworked:
