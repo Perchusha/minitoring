@@ -49,7 +49,7 @@ pub fn try_install(asked: bool, dir: &Path, state: &mut State) -> Result<Done> {
     }
     let Some(offer) = check()?.filter(|o| asked || state.may_try(o.version)) else { return Ok(Done::NothingNew) };
     let v = offer.version;
-    let file = download(&format!("{RELEASES}/download/v{v}/Minitoring-SteamOS.tar.gz"), MAX_ARCHIVE)?;
+    let file = download(&format!("{RELEASES}/download/v{v}/{}", update::archive_name(v)), MAX_ARCHIVE)?;
     if sha256(&file) != Some(offer.sha256) {
         return Err("The download is damaged, so it was not installed".into());
     }

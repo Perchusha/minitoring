@@ -367,13 +367,20 @@ pub fn icon(ui: &mut Ui, picture: Option<&TextureHandle>, name: &str) {
     }
 }
 
-/// The mark of the program: the line of a pulse on a tile.
-pub fn logo(ui: &mut Ui) {
+/// The icon of the program, in the title bar.
+pub fn logo(ui: &mut Ui, picture: &TextureHandle) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(8), KEY);
-    let at = |x: f32, y: f32| rect.min + vec2(6.0 + x, 6.0 + y);
-    let line = vec![at(1.5, 9.0), at(4.5, 9.0), at(6.5, 3.5), at(9.0, 12.5), at(11.0, 7.0), at(14.5, 7.0)];
-    ui.painter().add(Shape::line(line, Stroke::new(1.7, MINT)));
+    Image::from_texture(load::SizedTexture::from_handle(picture)).paint_at(ui, rect);
+}
+/// The same picture the window has as its icon, ready to be drawn.
+pub fn logo_picture(ctx: &Context) -> TextureHandle {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/minitoring-64.png")).unwrap_or_default();
+    // one clear pixel, should the picture ever fail to be read
+    let image = match (icon.width as usize, icon.height as usize) {
+        (0, _) | (_, 0) => ColorImage::filled([1, 1], Color32::TRANSPARENT),
+        (w, h) => ColorImage::from_rgba_unmultiplied([w, h], &icon.rgba),
+    };
+    ctx.load_texture("logo", image, TextureOptions::LINEAR)
 }
 /// What a button of the title bar does to the window.
 #[derive(Clone, Copy, PartialEq)]

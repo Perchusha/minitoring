@@ -173,6 +173,8 @@ struct Window {
     status: Status,
     status_stamp: Option<SystemTime>,
     preview: Preview,
+    /// The icon, for the title bar. Made when the bar is first drawn.
+    logo: Option<TextureHandle>,
     welcome: bool,
     picking: Option<Picking>,
     note: Option<(Key, String)>,
@@ -257,6 +259,7 @@ impl Window {
             status: Status::default(),
             status_stamp: None,
             preview: Preview::default(),
+            logo: None,
             picking: None,
             note: None,
         }
@@ -795,7 +798,7 @@ impl Window {
         let mut inside = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
         inside.spacing_mut().item_spacing.x = 0.0;
         inside.add_space(10.0);
-        logo(&mut inside);
+        logo(&mut inside, self.logo.get_or_insert_with(|| logo_picture(ui.ctx())));
         // painted, not a label: a label would take the drag for itself
         let at = pos2(inside.cursor().left() + 10.0, rect.center().y);
         inside.painter().text(at, Align2::LEFT_CENTER, w.window_title, font(13.0), MUTED);

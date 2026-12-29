@@ -20,7 +20,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: steamos
-          path: dist/Minitoring-SteamOS.tar.gz
+          path: dist/Minitoring-*-SteamOS.tar.gz
           if-no-files-found: error
   installer:
     needs: steamos
@@ -44,15 +44,35 @@ jobs:
           name: steamos
           path: dist
       - name: Check the version and write the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $version = '${{ github.ref_name }}'.TrimStart('v')
-          $file = "dist/Minitoring-Setup-$version.exe"
-          if (-not (Test-Path $file)) { throw "The tag says $version, but Cargo.toml has another version" }
+          $windows = "Minitoring-$version-Windows-Setup.exe"
+          $steamos = "Minitoring-$version-SteamOS.tar.gz"
+          if (-not (Test-Path "dist/$windows")) { throw "The tag says $version, but Cargo.toml has another version" }
+          if (-not (Test-Path "dist/$steamos")) { throw "There is no archive for SteamOS with the version $version" }
           $log = Get-Content CHANGELOG.md -Raw
           $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($version))[^\n]*\n(.*?)(?=^## |\z)")
           if (-not $m.Success) { throw "CHANGELOG.md has no section for $version" }
-          $hashes = foreach ($f in $file, 'dist/Minitoring-SteamOS.tar.gz') { "- $(Split-Path $f -Leaf): ``$((Get-FileHash $f).Hash.ToLower())``" }
-          "$($m.Groups[1].Value.Trim())`n`nSHA-256:`n`n$($hashes -join "`n")" | Set-Content notes.md
+          # which file is for whom comes first: the list of files under a release doesn't say
+          $files = @(
+            '| For | File |', '|---|---|',
+            "| **Windows 10 and 11** | ``$windows``: download it and run it |",
+            "| **SteamOS** | ``$steamos``: the README has the commands that install it |",
+            '', '`update.txt` is what installed copies read to update themselves. Nobody has to download it.')
+          # Copies installed before the files got these names look for the old ones. The first release after
+          # such a copy has both, once: every copy that updates to it knows the new names from then on.
+          $last = gh release list --limit 1 --json tagName --jq '.[].tagName'
+          $before = if ($last) { gh release view $last --json assets --jq '.assets[].name' }
+          if ($LASTEXITCODE) { throw 'GitHub did not say what the release before this one holds' }
+          if ($before -and -not ($before -match '-Windows-Setup\.exe$')) {
+            Copy-Item "dist/$windows" "dist/Minitoring-Setup-$version.exe"
+            Copy-Item "dist/$steamos" 'dist/Minitoring-SteamOS.tar.gz'
+            $files += '', "``Minitoring-Setup-$version.exe`` and ``Minitoring-SteamOS.tar.gz`` are the same two files under their old names. Copies installed before this release look for them there when they update."
+          }
+          $hashes = foreach ($f in $windows, $steamos) { "- ${f}: ``$((Get-FileHash "dist/$f").Hash.ToLower())``" }
+          "$($files -join "`n")`n`n$($m.Groups[1].Value.Trim())`n`nSHA-256:`n`n$($hashes -join "`n")" | Set-Content notes.md
       - name: Sign for the updates
         env:
           UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
@@ -61,8 +81,8 @@ jobs:
         with:
           subject-path: |
             dist/*.exe
-            dist/Minitoring-SteamOS.tar.gz
+            dist/*.tar.gz
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create ${{ github.ref_name }} (Get-Item dist/*.exe) dist/Minitoring-SteamOS.tar.gz dist/update.txt --title "Minitoring ${{ github.ref_name }}" --notes-file notes.md
+        run: gh release create ${{ github.ref_name }} (Get-Item dist/*.exe, dist/*.tar.gz) dist/update.txt --title "Minitoring ${{ github.ref_name }}" --notes-file notes.md
