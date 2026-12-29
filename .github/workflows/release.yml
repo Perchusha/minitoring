@@ -61,15 +61,17 @@ jobs:
             "| **Windows 10 and 11** | ``$windows``: download it and run it |",
             "| **SteamOS** | ``$steamos``: the README has the commands that install it |",
             '', '`update.txt` is what installed copies read to update themselves. Nobody has to download it.')
-          # Copies installed before the files got these names look for the old ones. The first release after
-          # such a copy has both, once: every copy that updates to it knows the new names from then on.
-          $last = gh release list --limit 1 --json tagName --jq '.[].tagName'
-          $before = if ($last) { gh release view $last --json assets --jq '.assets[].name' }
-          if ($LASTEXITCODE) { throw 'GitHub did not say what the release before this one holds' }
-          if ($before -and -not ($before -match '-Windows-Setup\.exe$')) {
+          # Copies from before the files got these names look for the old ones, and a copy looks once a day
+          # at most. So every release of the first 30 days with the new names has the files under both: a
+          # copy that updates to one of them knows the new names from then on.
+          $releases = gh api "repos/${{ github.repository }}/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'GitHub did not say what the releases before this one hold' }
+          $first = $releases | Where-Object { $_.assets.name -match '-Windows-Setup\.exe$' } |
+            ForEach-Object { ([datetime]$_.published_at).ToUniversalTime() } | Sort-Object | Select-Object -First 1
+          if ($releases -and (-not $first -or $first -gt [datetime]::UtcNow.AddDays(-30))) {
             Copy-Item "dist/$windows" "dist/Minitoring-Setup-$version.exe"
             Copy-Item "dist/$steamos" 'dist/Minitoring-SteamOS.tar.gz'
-            $files += '', "``Minitoring-Setup-$version.exe`` and ``Minitoring-SteamOS.tar.gz`` are the same two files under their old names. Copies installed before this release look for them there when they update."
+            $files += '', "``Minitoring-Setup-$version.exe`` and ``Minitoring-SteamOS.tar.gz`` are the same two files under their old names. Copies of 0.5.0 and older look for them there when they update."
           }
           $hashes = foreach ($f in $windows, $steamos) { "- ${f}: ``$((Get-FileHash "dist/$f").Hash.ToLower())``" }
           "$($files -join "`n")`n`n$($m.Groups[1].Value.Trim())`n`nSHA-256:`n`n$($hashes -join "`n")" | Set-Content notes.md
