@@ -18,7 +18,7 @@ $line = {
     $text = [Text.Encoding]::ASCII.GetBytes("$product $Version $hash")
     "$Version $hash $(& $hex $signer.SignData($text, [System.Security.Cryptography.HashAlgorithmName]::SHA256))"
 }
-$windows = & $line 'Minitoring' "Minitoring-Setup-$Version.exe"
-$steamos = & $line 'Minitoring-SteamOS' 'Minitoring-SteamOS.tar.gz'
+$windows = & $line 'Minitoring' "Minitoring-$Version-Windows-Setup.exe"
+$steamos = & $line 'Minitoring-SteamOS' "Minitoring-$Version-SteamOS.tar.gz"
 [IO.File]::WriteAllText("$Folder\update.txt", "$windows`nSteamOS $steamos`n")
 "Signed Minitoring $Version"

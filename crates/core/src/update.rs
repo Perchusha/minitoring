@@ -37,6 +37,16 @@ impl fmt::Display for Version {
     }
 }
 
+/// The files of a release as they are called on GitHub: both say which version and which system they are for.
+/// Copies up to 0.5.0 look for `Minitoring-Setup-<version>.exe` and `Minitoring-SteamOS.tar.gz` instead,
+/// so the first release with these names has them under the old ones too.
+pub fn installer_name(v: Version) -> String {
+    format!("Minitoring-{v}-Windows-Setup.exe")
+}
+pub fn archive_name(v: Version) -> String {
+    format!("Minitoring-{v}-SteamOS.tar.gz")
+}
+
 pub fn from_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
     if s.len() != 2 * N || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -157,6 +167,8 @@ mod tests {
             assert_eq!(Version::parse(bad), None, "{bad:?}");
         }
         Version::current();
+        assert_eq!(installer_name(v("0.5.1")), "Minitoring-0.5.1-Windows-Setup.exe");
+        assert_eq!(archive_name(v("0.5.1")), "Minitoring-0.5.1-SteamOS.tar.gz");
     }
     #[test]
     fn offers() {

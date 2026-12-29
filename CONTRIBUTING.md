@@ -9,7 +9,7 @@ You need Windows 10 or 11, [Rust](https://rustup.rs), the C++ tools of Visual St
 ```powershell
 cargo test --workspace                 # tests
 cargo build --release                  # target\release\minitoring.exe and minitoring-settings.exe
-.\installer\build.ps1                  # everything, and dist\Minitoring-Setup-<version>.exe
+.\installer\build.ps1                  # everything, and dist\Minitoring-<version>-Windows-Setup.exe
 ```
 
 Try the look without a game or administrator rights. The frames are made up, and there is no CPU temperature:
@@ -27,7 +27,7 @@ cargo test -p minitoring-core -p minitoring-linux -p minitoring-settings
 cargo build --release -p minitoring-linux -p minitoring-settings
 MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
 ./steamos/install.sh                   # installs what you built
-./steamos/package.sh                   # dist/Minitoring-SteamOS.tar.gz, as in a release
+./steamos/package.sh                   # dist/Minitoring-<version>-SteamOS.tar.gz, as in a release
 ```
 
 ## Where things are

@@ -1,4 +1,4 @@
-# Tests, builds and packs everything into dist\Minitoring-Setup-<version>.exe
+# Tests, builds and packs everything into dist\Minitoring-<version>-Windows-Setup.exe
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $cargo = if (Get-Command cargo -ErrorAction SilentlyContinue) { 'cargo' } else { "$env:USERPROFILE\.cargo\bin\cargo.exe" }
@@ -13,5 +13,5 @@ try {
     & $cargo test -q --workspace --locked; if ($LASTEXITCODE) { throw 'tests failed' }
     & $cargo build --release --workspace --locked; if ($LASTEXITCODE) { throw 'build failed' }
     & $iscc /Qp "/DVersion=$version" installer\minitoring.iss; if ($LASTEXITCODE) { throw 'installer failed' }
-    Get-Item "dist\Minitoring-Setup-$version.exe" | Select-Object Name, Length
+    Get-Item "dist\Minitoring-$version-Windows-Setup.exe" | Select-Object Name, Length
 } finally { Pop-Location }

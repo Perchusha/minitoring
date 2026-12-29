@@ -112,7 +112,7 @@ pub fn try_install(asked: bool, dir: &Path, state: &mut State) -> Result<Done> {
     }
     let Some(offer) = check()?.filter(|o| asked || state.may_try(o.version)) else { return Ok(Done::NothingNew) };
     let v = offer.version;
-    let file = download(&format!("{RELEASES}/download/v{v}/Minitoring-Setup-{v}.exe"), MAX_INSTALLER)?;
+    let file = download(&format!("{RELEASES}/download/v{v}/{}", update::installer_name(v)), MAX_INSTALLER)?;
     if sha256(&file) != Some(offer.sha256) {
         return Err("The download is damaged, so it was not installed".into());
     }

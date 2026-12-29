@@ -160,11 +160,12 @@ mod tests {
     fn signed_by_the_script() {
         let dir = std::path::PathBuf::from(std::env::var_os("MINITORING_SIGNED").unwrap());
         let text = std::fs::read_to_string(dir.join("update.txt")).unwrap();
-        let files = [(Offer::parse(&text), "Minitoring-Setup-9.9.9.exe"), (Offer::parse_steamos(&text), "Minitoring-SteamOS.tar.gz")];
+        let version = Version::parse("9.9.9").unwrap();
+        let files = [(Offer::parse(&text), update::installer_name(version)), (Offer::parse_steamos(&text), update::archive_name(version))];
         for (o, file) in files {
             let o = o.unwrap();
-            assert_eq!(o.version.to_string(), "9.9.9");
-            assert_eq!(sha256(&std::fs::read(dir.join(file)).unwrap()), Some(o.sha256), "{file}");
+            assert_eq!(o.version, version);
+            assert_eq!(sha256(&std::fs::read(dir.join(&file)).unwrap()), Some(o.sha256), "{file}");
             assert!(is_signed(&o.signed, &o.signature, KEY), "{file}");
         }
     }

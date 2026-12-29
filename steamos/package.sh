@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the overlay and packs it, with its installer, into dist/Minitoring-SteamOS.tar.gz.
+# Builds the overlay and packs it, with its installer, into dist/Minitoring-<version>-SteamOS.tar.gz.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -21,5 +21,8 @@ install -m644 assets/fonts/OFL.txt "$to/licenses/NotoSans-OFL.txt"
 install -m644 assets/THIRD-PARTY-SteamOS.txt "$to/licenses/THIRD-PARTY.txt"
 
 mkdir -p dist
-tar -C "$tmp" --owner=0 --group=0 --numeric-owner --sort=name -czf dist/Minitoring-SteamOS.tar.gz minitoring-steamos
-ls -l dist/Minitoring-SteamOS.tar.gz
+# the version all programs of the workspace share
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+archive="dist/Minitoring-$version-SteamOS.tar.gz"
+tar -C "$tmp" --owner=0 --group=0 --numeric-owner --sort=name -czf "$archive" minitoring-steamos
+ls -l "$archive"
