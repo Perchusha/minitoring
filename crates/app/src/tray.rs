@@ -1,6 +1,9 @@
 //! The icon next to the clock and its menu.
 use crate::util::wide;
-use minitoring_core::config::{Config, Place, View};
+use minitoring_core::{
+    config::{Config, Place, View},
+    words::{fill, Words},
+};
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::*;
@@ -31,7 +34,7 @@ fn copy(dst: &mut [u16], s: &str) {
 
 /// Adds the icon, or updates it. `on`: is the overlay shown.
 /// False if it could not be done.
-pub fn update(hwnd: HWND, on: bool, key: &str) -> bool {
+pub fn update(hwnd: HWND, on: bool, key: &str, w: &Words) -> bool {
     unsafe {
         let mut d = data(hwnd);
         d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
@@ -41,7 +44,7 @@ pub fn update(hwnd: HWND, on: bool, key: &str) -> bool {
         if let Ok(h) = GetModuleHandleW(None).and_then(|m| LoadImageW(Some(m.into()), id, IMAGE_ICON, cx, cy, LR_SHARED)) {
             d.hIcon = HICON(h.0);
         }
-        let hint = if key.is_empty() { String::new() } else { format!("\n{key}: {}", if on { "hide" } else { "show" }) };
+        let hint = if key.is_empty() { String::new() } else { format!("\n{}", fill(if on { w.tip_hide } else { w.tip_show }, &[&key])) };
         copy(&mut d.szTip, &format!("Minitoring{hint}"));
         Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() || Shell_NotifyIconW(NIM_ADD, &d).as_bool()
     }
@@ -78,7 +81,7 @@ pub fn allow_dark_menu() {
 }
 
 /// Shows the menu and waits for a choice. `app`: the last active program and whether it counts as a game.
-pub fn menu(hwnd: HWND, cfg: &Config, app: Option<(String, bool)>) -> Option<Command> {
+pub fn menu(hwnd: HWND, cfg: &Config, app: Option<(String, bool)>, w: &Words) -> Option<Command> {
     let mut commands = Vec::new();
     unsafe {
         let m = CreatePopupMenu().ok()?;
@@ -102,24 +105,24 @@ pub fn menu(hwnd: HWND, cfg: &Config, app: Option<(String, bool)>) -> Option<Com
             AppendMenuW(m, MF_STRING | MF_GRAYED, 0, PCWSTR(t.as_ptr()))
         };
         let k = &cfg.hotkeys;
-        add(format!("Show overlay\t{}", k.toggle), cfg.visible, false, Command::Toggle);
+        add(format!("{}\t{}", w.show_overlay, k.toggle), cfg.visible, false, Command::Toggle);
         let _ = line();
-        let _ = head("View", k.next_view.to_string());
+        let _ = head(w.view, k.next_view.to_string());
         for v in View::ALL {
-            add(v.title().into(), cfg.view == v, true, Command::View(v));
+            add(w.view(v).into(), cfg.view == v, true, Command::View(v));
         }
         let _ = line();
-        let _ = head("Position", k.next_place.to_string());
+        let _ = head(w.position, k.next_place.to_string());
         for p in Place::ALL {
-            add(p.title().into(), cfg.place == p, true, Command::Place(p));
+            add(w.place(p).into(), cfg.place == p, true, Command::Place(p));
         }
         let _ = line();
         if let Some((name, game)) = app {
-            add(format!("{} is a game", name.replace('&', "&&")), game, false, Command::ToggleGame);
+            add(fill(w.is_a_game, &[&name.replace('&', "&&")]), game, false, Command::ToggleGame);
             let _ = line();
         }
-        add("Settings…".into(), false, false, Command::Settings);
-        add("Quit".into(), false, false, Command::Quit);
+        add(w.settings_menu.into(), false, false, Command::Settings);
+        add(w.quit.into(), false, false, Command::Quit);
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         let _ = SetForegroundWindow(hwnd); // without this the menu doesn't close on a click elsewhere

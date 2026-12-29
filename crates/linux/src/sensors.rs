@@ -1,5 +1,9 @@
 //! Readings from /proc and /sys. Nothing here needs root, except the processor's energy meter on most systems.
-use minitoring_core::{config::Metrics, overlay::Readings};
+use minitoring_core::{
+    config::Metrics,
+    overlay::Readings,
+    status::{Status, Why},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -7,6 +11,9 @@ use std::{
 
 /// (busy, total) in ticks since the start.
 type Ticks = (u64, u64);
+/// The energy meter of the processor. AMD processors have it under this name too.
+const ENERGY: &str = "sys/class/powercap/intel-rapl:0/energy_uj";
+const GPU_POWER: [&str; 2] = ["power1_average", "power1_input"];
 
 pub struct Sensors {
     root: PathBuf,
@@ -67,7 +74,7 @@ impl Sensors {
             let tdie = (1..4).find(|i| text(&d.join(format!("temp{i}_label"))).is_some_and(|l| l == "Tdie"));
             Some(d.join(format!("temp{}_input", tdie.unwrap_or(1)))).filter(|p| p.exists())
         });
-        let energy = root.join("sys/class/powercap/intel-rapl:0/energy_uj"); // AMD processors have it under this name too
+        let energy = root.join(ENERGY);
         let gpu = dirs(&root.join("sys/class/drm"))
             .into_iter()
             .map(|d| d.join("device"))
@@ -87,6 +94,18 @@ impl Sensors {
         };
         s.ticks = s.read_ticks();
         s
+    }
+    /// What this computer doesn't tell, for the settings window to explain.
+    pub fn status(&self) -> Status {
+        let watts = |g: &Gpu| g.hwmon.as_ref().is_some_and(|h| GPU_POWER.iter().any(|n| h.join(n).exists()));
+        Status {
+            cpu_temp: self.cpu_temp.is_none().then_some(Why::Hardware),
+            // the meter is often there, but only root may read it
+            cpu_power: self.cpu_energy.is_none().then(|| if self.root.join(ENERGY).exists() { Why::Rights } else { Why::Hardware }),
+            gpu: self.gpu.is_none().then_some(Why::Hardware),
+            gpu_power: self.gpu.as_ref().filter(|g| !watts(g)).map(|_| Why::Hardware),
+            ..Default::default()
+        }
     }
     pub fn describe(&self) -> String {
         let has = |b: bool| if b { "yes" } else { "no" };
@@ -128,7 +147,7 @@ impl Sensors {
             let hw = |names: &[&str]| g.hwmon.as_ref().and_then(|h| names.iter().find_map(|n| number(&h.join(n))));
             let dev = |name: &str| number(&g.dev.join(name));
             r.gpu.temp = m.temp.then(|| hw(&["temp1_input"])).flatten().map(|v| (v / 1000.0) as f32);
-            r.gpu.power = m.power.then(|| hw(&["power1_average", "power1_input"])).flatten().map(|v| (v / 1e6) as f32);
+            r.gpu.power = m.power.then(|| hw(&GPU_POWER)).flatten().map(|v| (v / 1e6) as f32);
             r.gpu.load = m.load.then(|| dev("gpu_busy_percent")).flatten().map(|v| v as f32);
             r.clock = m.clock.then(|| hw(&["freq1_input"])).flatten().map(|v| (v / 1e6) as f32);
             r.vram = m.vram.then(|| dev("mem_info_vram_used")).flatten().map(|v| (v / 1073741824.0) as f32);
@@ -171,6 +190,7 @@ mod tests {
         put("sys/class/drm/card1/device/hwmon/hwmon6/power1_average", "220000000\n");
         put("sys/class/drm/card1/device/hwmon/hwmon6/freq1_input", "2970000000\n");
         let mut s = Sensors::new(&root, 9.0);
+        assert_eq!(s.status(), Status::default(), "nothing is missing");
         s.read(&ALL, 10.0);
         put("proc/stat", "cpu  175 0 100 825 0 0 0 0 0 0\ncpu0 100 0 50 400 0 0 0 0\ncpu1 75 0 50 425 0 0 0 0\n");
         put("sys/class/powercap/intel-rapl:0/energy_uj", "131000000\n");
@@ -181,11 +201,18 @@ mod tests {
         assert_eq!((r.clock, r.vram, r.ram), (Some(2970.0), Some(2.0), Some(8.0)));
         assert_eq!(s.read(&ALL, 12.1).core, Some(100.0)); // too soon for a new one
         assert_eq!(s.read(&Metrics::NOTHING, 13.0), Readings::default());
+        // a meter that is there but can't be read, and a card that doesn't tell its watts
+        put("sys/class/powercap/intel-rapl:0/energy_uj", "");
+        fs::remove_file(root.join("sys/class/drm/card1/device/hwmon/hwmon6/power1_average")).unwrap();
+        let missing = Status { cpu_power: Some(Why::Rights), gpu_power: Some(Why::Hardware), ..Default::default() };
+        assert_eq!(Sensors::new(&root, 14.0).status(), missing);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn nothing_there() {
         let mut s = Sensors::new(Path::new("/nonexistent"), 0.0);
         assert_eq!(s.read(&ALL, 1.0), Readings::default());
+        let nothing = Some(Why::Hardware);
+        assert_eq!(s.status(), Status { cpu_temp: nothing, cpu_power: nothing, gpu: nothing, ..Default::default() });
     }
 }

@@ -1,6 +1,7 @@
 //! The settings file. Both the overlay and the settings window read and write it.
 use crate::games::Rule;
 use crate::hotkey::{Hotkey, CTRL, SHIFT};
+use crate::words::Language;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
@@ -17,9 +18,6 @@ impl View {
     pub fn next(self) -> Self {
         Self::ALL[(self as usize + 1) % 3]
     }
-    pub fn title(self) -> &'static str {
-        ["Minimal", "Detailed", "Graph"][self as usize]
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -34,9 +32,6 @@ impl Place {
     pub const ALL: [Place; 3] = [Place::Left, Place::Center, Place::Right];
     pub fn next(self) -> Self {
         Self::ALL[(self as usize + 1) % 3]
-    }
-    pub fn title(self) -> &'static str {
-        ["Left", "Center", "Right"][self as usize]
     }
 }
 
@@ -131,6 +126,8 @@ pub struct Config {
     /// Look for a new version once a day and install it while no game is open.
     pub auto_update: bool,
     pub welcomed: bool,
+    /// Of the window, the menus and the messages.
+    pub language: Language,
     pub hotkeys: Hotkeys,
     pub views: Views,
     /// Programs the person marked as a game or not a game.
@@ -148,6 +145,7 @@ impl Default for Config {
             autostart: true,
             auto_update: true,
             welcomed: false,
+            language: Language::Auto,
             hotkeys: Hotkeys::default(),
             views: Views::default(),
             apps: Vec::new(),
@@ -218,7 +216,7 @@ mod tests {
     #[test]
     fn save_and_load() {
         let p = dir("save").join("config.toml");
-        let mut c = Config { view: View::Graph, place: Place::Right, font_px: 15, ..Config::default() };
+        let mut c = Config { view: View::Graph, place: Place::Right, font_px: 15, language: Language::Ru, ..Config::default() };
         c.hotkeys.toggle = Hotkey::parse("Ctrl+Alt+M").unwrap();
         c.views.minimal.power = true;
         crate::games::set_rule(&mut c.apps, r"D:\Игры\a.exe", true);

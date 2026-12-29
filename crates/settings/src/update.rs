@@ -1,7 +1,10 @@
 //! Looks for a new release on GitHub and installs it. Nothing that was downloaded is used before a
 //! signature made with the project's key has been checked.
 use crate::system;
-use minitoring_core::update::{Offer, State, Version};
+use minitoring_core::{
+    update::{Offer, State, Version},
+    words::Words,
+};
 use platform::*;
 use std::{
     path::Path,
@@ -12,7 +15,7 @@ use std::{
 #[cfg_attr(not(windows), path = "update_linux.rs")]
 mod platform;
 
-const RELEASES: &str = "https://github.com/Perchusha/minitoring/releases";
+pub const RELEASES: &str = "https://github.com/Perchusha/minitoring/releases";
 /// The public half of the key that releases are signed with: X and Y of a point on the P-256 curve.
 const KEY: &str = include_str!("../../../assets/update.pub");
 /// The window comes back with this after an update that replaced its program.
@@ -49,6 +52,26 @@ impl From<&str> for Problem {
     }
 }
 type Result<T> = std::result::Result<T, Problem>;
+
+/// The problems a person is most likely to meet, in Russian. They are written in English where they
+/// happen, and the log keeps them that way; whatever comes after these words stays as it is.
+const IN_RUSSIAN: [(&str, &str); 4] = [
+    ("Can't reach GitHub", "Нет связи с GitHub"),
+    (
+        "This copy was not put here by the installer, so it can't update itself",
+        "Эта копия поставлена не установщиком, поэтому сама не обновляется",
+    ),
+    ("The latest release has nothing to update from", "В последнем выпуске нет обновления для этой системы"),
+    (
+        "No rights to update. Open the settings from the icon next to the clock",
+        "Нет прав на обновление. Открой настройки через значок рядом с часами",
+    ),
+];
+/// A problem in the language of the window.
+pub fn local(problem: &str, w: &Words) -> String {
+    let known = IN_RUSSIAN.iter().filter(|_| w.code == "ru").find_map(|(en, ru)| Some(format!("{ru}{}", problem.strip_prefix(en)?)));
+    known.unwrap_or_else(|| problem.to_string())
+}
 
 /// The newest release if it is newer than this program.
 pub fn check() -> Result<Option<Offer>> {
@@ -151,5 +174,10 @@ mod tests {
         let e = try_install(true, &dir, &mut State::default()).err().unwrap().text();
         assert!(e.contains("not put here by the installer"), "{e}");
         assert!(!dir.exists());
+        use minitoring_core::words::{EN, RU};
+        assert_eq!(local(&e, &EN), e);
+        assert!(local(&e, &RU).starts_with("Эта копия"), "{}", local(&e, &RU));
+        assert_eq!(local("Can't reach GitHub (curl 6)", &RU), "Нет связи с GitHub (curl 6)");
+        assert_eq!(local("Something new", &RU), "Something new", "what has no translation stays readable");
     }
 }

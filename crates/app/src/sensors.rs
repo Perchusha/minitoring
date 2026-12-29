@@ -3,6 +3,7 @@ use crate::util::{log, wide};
 use minitoring_core::{
     config::Metrics,
     overlay::{Readings, Unit},
+    status::{Status, Why},
 };
 use std::ffi::c_void;
 use windows::core::{s, GUID, PCSTR, PCWSTR};
@@ -198,13 +199,16 @@ fn cpu_is_ryzen_or_intel() -> Option<bool> {
     }
 }
 
+const UNKNOWN_CPU: &str = "unknown processor";
+const NO_PAWNIO: &str = "PawnIO is not installed";
+
 impl CpuTemp {
     fn open() -> Result<Self, String> {
-        let ryzen = cpu_is_ryzen_or_intel().ok_or("unknown processor")?;
+        let ryzen = cpu_is_ryzen_or_intel().ok_or(UNKNOWN_CPU)?;
         unsafe {
             let dir = minitoring_win::system::program_files().ok_or("no Program Files")?;
             let dll = wide(&dir.join("PawnIO\\PawnIOLib.dll").to_string_lossy());
-            let m = LoadLibraryExW(PCWSTR(dll.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32).map_err(|_| "PawnIO is not installed")?;
+            let m = LoadLibraryExW(PCWSTR(dll.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32).map_err(|_| NO_PAWNIO)?;
             let open: unsafe extern "system" fn(*mut HANDLE) -> i32 = proc(m, s!("pawnio_open")).ok_or("pawnio_open")?;
             let load: unsafe extern "system" fn(HANDLE, *const u8, usize) -> i32 = proc(m, s!("pawnio_load")).ok_or("pawnio_load")?;
             let exec: Execute = proc(m, s!("pawnio_execute")).ok_or("pawnio_execute")?;
@@ -462,6 +466,8 @@ pub struct Sensors {
     cores: Cores,
     energy: Option<Energy>,
     temp: Option<CpuTemp>,
+    /// Why there is no processor temperature.
+    temp_why: Option<Why>,
     gpu: Option<Gpu>,
     ticks: u32,
     /// The last readings and their time.
@@ -477,7 +483,34 @@ impl Sensors {
             temp.as_ref().err().map_or("yes", |e| e),
             gpu.is_some()
         ));
-        Self { load: CpuLoad::default(), cores: Cores::default(), energy, temp: temp.ok(), gpu, ticks: 0, last: (Readings::default(), 0.0) }
+        let temp_why = temp.as_ref().err().map(|e| match e.as_str() {
+            UNKNOWN_CPU => Why::Hardware,
+            // the driver is there, but it only answers a program with the rights of an administrator
+            e if e != NO_PAWNIO && !crate::task::elevated() => Why::Rights,
+            _ => Why::Driver,
+        });
+        Self {
+            load: CpuLoad::default(),
+            cores: Cores::default(),
+            energy,
+            temp: temp.ok(),
+            temp_why,
+            gpu,
+            ticks: 0,
+            last: (Readings::default(), 0.0),
+        }
+    }
+    /// Writes into `s` what this computer doesn't tell. The watts of the graphics card are only known
+    /// once a view has asked for them; until then what was found out the last time is kept.
+    pub fn describe(&self, s: &mut Status) {
+        s.cpu_temp = self.temp_why;
+        s.cpu_power = self.energy.is_none().then_some(Why::Hardware);
+        s.gpu = self.gpu.is_none().then_some(Why::Hardware);
+        match self.gpu.as_ref().and_then(|g| g.power.as_ref()) {
+            Some(Power::Missing) => s.gpu_power = Some(Why::Hardware),
+            Some(_) => s.gpu_power = None,
+            None => {}
+        }
     }
     /// Only asks for what the current view shows.
     pub fn read(&mut self, m: &Metrics) -> Readings {

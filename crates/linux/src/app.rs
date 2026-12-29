@@ -14,7 +14,9 @@ use minitoring_core::{
     games::{file_name, set_rule, Kind},
     graph::Graph,
     overlay::*,
+    status::{Status, Why},
     update,
+    words::fill,
 };
 use std::{collections::HashMap, fs, path::Path, path::PathBuf, process::ExitCode, time::SystemTime};
 
@@ -112,6 +114,8 @@ struct App {
     /// By the window of the game, or its number in gamescope.
     frames: HashMap<u32, Frames>,
     kinds: HashMap<u32, (String, Kind)>,
+    /// What this computer can't tell and which programs turned out to be games, as the settings window was told.
+    status: Status,
     /// The last active program and whether it counts as a game.
     last_app: Option<(String, bool)>,
     /// Only on the desktop.
@@ -144,6 +148,13 @@ impl App {
         if !file.exists() {
             Config::default().save(&file)?;
         }
+        let mut status = sensors.status();
+        status.frames = gamescope.as_ref().is_some_and(|g| !g.counts_frames()).then_some(Why::Hardware);
+        if status != Status::load(&system::data_dir()) {
+            if let Err(e) = status.save(&system::data_dir()) {
+                eprintln!("minitoring: status: {e}");
+            }
+        }
         let mut app = Self {
             x,
             keys: Keys::connect(gamescope.is_some())?,
@@ -154,6 +165,7 @@ impl App {
             sensors,
             frames: HashMap::new(),
             kinds: HashMap::new(),
+            status,
             last_app: None,
             tray: None,
             keys_back: None,
@@ -243,7 +255,7 @@ impl App {
             self.kinds.insert(w, k);
         }
         let (path, kind) = self.kinds[&w].clone();
-        self.last_app = (!path.is_empty()).then_some((path, kind == Kind::Game));
+        self.last_app = (!path.is_empty()).then(|| (path.clone(), kind == Kind::Game));
         if kind == Kind::App {
             return Ok(None);
         }
@@ -254,6 +266,13 @@ impl App {
         let game = kind == Kind::Game || (full() && self.frames.get(&w).is_some_and(|f| f.steady(now())));
         if let Some(a) = &mut self.last_app {
             a.1 = game;
+        }
+        // the settings window can't see how a program behaves, so it is told
+        if game && kind == Kind::Unknown && !path.is_empty() && !self.status.learned.contains(&path) {
+            self.status.learned.push(path);
+            if let Err(e) = self.status.save(&system::data_dir()) {
+                eprintln!("minitoring: status: {e}");
+            }
         }
         Ok(game.then_some(area))
     }
@@ -401,16 +420,10 @@ impl App {
         let dir = system::data_dir();
         let mut state = update::State::load(&dir);
         let before = state.clone();
+        let w = self.cfg.language.words(&system::language());
         match state.outcome(update::Version::current()) {
-            update::Outcome::Updated => {
-                let v = update::Version::current();
-                let text = format!("This is version {v}. What's new: github.com/Perchusha/minitoring/releases");
-                system::notify(false, "Minitoring was updated", &text);
-            }
-            update::Outcome::Failed(v) => {
-                let text = format!("Version {v} could not be installed. You can try again in the settings.");
-                system::notify(true, "The update didn't work", &text);
-            }
+            update::Outcome::Updated => system::notify(false, w.updated_title, &fill(w.updated_text, &[&update::Version::current()])),
+            update::Outcome::Failed(v) => system::notify(true, w.update_failed_title, &fill(w.update_failed_text, &[&v])),
             update::Outcome::Nothing => {}
         }
         if state != before {

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+The settings window was reworked:
+
+- **A new look.** The window draws its own title bar and has darker, calmer surfaces. Colour is left for what is switched on; the chosen view and position are simply lighter.
+- **It shows the overlay.** A strip at the top draws the overlay exactly as a game will show it, with made-up numbers, and follows every change. A click on a third of the strip moves the overlay there. The first start has the same strip, so the three views can be seen before one is chosen.
+- **Russian.** The window, the menu of the icon and the messages follow the language of the system. The General page has a switch.
+- **A reading that this computer can't tell says why**, next to its tick: no PawnIO driver, no administrator rights, or nothing from the hardware.
+- The top of the window says whether the overlay is on and where it appears. The choice between games only and everywhere moved to the Games page.
+- The Games page keeps games, other open programs and programs that are not running apart, and shows their names and icons instead of file names. It tells an automatic answer from your own, and **Reset** takes yours back.
+- The readings stand in the groups the overlay shows them in: processor and graphics card, frames, system.
+- A hotkey is changed by clicking the key itself, **Reset** brings the usual three back, and the keys for the next view and position are written next to those.
+- Sliders have a mark at the usual value, and a double click goes back to it.
+- A line of the overlay that is wider than the screen is pointed out, and so is that the center always shows one line.
+- A line at the bottom of every page has the version and a way to report a problem. The General page links to what's new and to the folder with the log.
+- The top of the window stays in place while a page scrolls, and the last page is called General.
+
+Fixes:
+
+- A line on the Games page no longer jumps away right after its switch was flipped.
+- A game recognised by how it behaves is shown as a game in the settings too.
+
 ## 0.4.1 - 2026-12-28
 
 Fixes on SteamOS:

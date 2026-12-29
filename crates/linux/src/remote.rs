@@ -61,9 +61,15 @@ impl Remote {
         let n = r.value32().map(|v| v.collect());
         Ok(n.unwrap_or_default())
     }
-    /// Programs that have a window open now, and what they are.
-    pub fn programs(&self, rules: &[Rule]) -> Result<Vec<(String, Kind)>, Error> {
-        let mut out: Vec<(String, Kind)> = Vec::new();
+    /// What the window calls itself.
+    fn title(&self, w: Window) -> Option<String> {
+        let name = self.conn.get_property(false, w, self.atoms._NET_WM_NAME, AtomEnum::ANY, 0, 256).ok()?.reply().ok()?;
+        String::from_utf8(name.value).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    }
+    /// Programs that have a window open now, what they are, and for games the name on their window:
+    /// that of another program is often the page or the file that is open in it.
+    pub fn programs(&self, rules: &[Rule]) -> Result<Vec<(String, Kind, Option<String>)>, Error> {
+        let mut out: Vec<(String, Kind, Option<String>)> = Vec::new();
         for w in self.numbers(self.root, self.atoms._NET_CLIENT_LIST)? {
             let spec = res::ClientIdSpec { client: w, mask: res::ClientIdMask::LOCAL_CLIENT_PID };
             // windows can go away in between
@@ -71,7 +77,8 @@ impl Remote {
             let Some(pid) = r.ids.first().and_then(|i| i.value.first()) else { continue };
             let (path, kind) = games::of_process(*pid, rules);
             if *pid != std::process::id() && !path.is_empty() && !out.iter().any(|p| p.0 == path) {
-                out.push((path, kind));
+                let title = if kind == Kind::Game { self.title(w) } else { None };
+                out.push((path, kind, title));
             }
         }
         Ok(out)
@@ -90,6 +97,10 @@ impl Remote {
             }
         }
         Ok(false)
+    }
+    /// Width of the whole screen in its own pixels: a line of the overlay can't be wider than that.
+    pub fn screen_width(&self) -> Result<u32, Error> {
+        Ok(self.conn.get_geometry(self.root)?.reply()?.width as u32)
     }
     /// Height that is free of panels, in the units the window library uses.
     pub fn work_height(&self) -> Result<f32, Error> {
