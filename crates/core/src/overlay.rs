@@ -133,6 +133,16 @@ pub struct Picture {
     pub graph: Option<Rect>,
 }
 
+/// A scene taken apart, for the box to flow from one shape into another.
+pub struct Shape {
+    /// The text on nothing, as large as the picture.
+    pub text: Canvas,
+    /// Of the corners of the box.
+    pub radius: f32,
+    /// How solid the box is, 0 to 1.
+    pub opacity: f32,
+}
+
 fn cell(text: String, rgb: Rgb, room: impl Into<String>) -> Cell {
     Cell { text, rgb, room: room.into() }
 }
@@ -241,12 +251,21 @@ impl Scene {
     }
 
     pub fn draw(&self) -> Picture {
+        self.draw_parts(true)
+    }
+    pub fn shape(&self) -> Shape {
+        let text = self.draw_parts(false).canvas;
+        let corner = if self.card { Self::CORNER * self.px } else { f32::MAX };
+        let radius = corner.min(text.w as f32 / 2.0).min(text.h as f32 / 2.0);
+        Shape { text, radius, opacity: self.opacity as f32 / 100.0 }
+    }
+    fn draw_parts(&self, with_box: bool) -> Picture {
         let font = FontRef::try_from_slice(FONT).expect("bundled font");
         let t = Text::new(&font, self.px);
         if self.card {
-            self.draw_card(&t)
+            self.draw_card(&t, with_box)
         } else {
-            self.draw_line(&t)
+            self.draw_line(&t, with_box)
         }
     }
 
@@ -256,11 +275,15 @@ impl Scene {
     fn baseline(&self, t: &Text, top: f32, line_h: f32) -> f32 {
         (top + (line_h - t.ascent - t.descent) / 2.0 + t.ascent).round()
     }
-    fn background(&self, w: f32, h: f32, radius: f32) -> Canvas {
+    fn background(&self, w: f32, h: f32, radius: f32, with_box: bool) -> Canvas {
         let mut cv = Canvas::new(w.ceil().max(1.0) as usize, h.round().max(1.0) as usize);
-        cv.rounded_box(radius, [0; 3], self.opacity as f32 / 100.0);
+        if with_box {
+            cv.rounded_box(radius, [0; 3], self.opacity as f32 / 100.0);
+        }
         cv
     }
+    /// The corners of the card, in em. The line is round all the way.
+    const CORNER: f32 = 0.95;
 
     /// One rule for every view: the same gap between everything inside a group (CPU, GPU, FPS), whatever
     /// the numbers. Room that a shorter number leaves goes behind the group, so the next one stays in
@@ -291,14 +314,14 @@ impl Scene {
     /// third digit, so nothing moves when it comes or goes and no place has to be kept empty for it.
     const BORROW: f32 = 0.6;
 
-    fn draw_line(&self, t: &Text) -> Picture {
+    fn draw_line(&self, t: &Text, with_box: bool) -> Picture {
         let em = self.px;
         let (texts, end) = self.line_up(t);
         let graph_x = if self.rows.is_empty() { end } else { end + Self::BETWEEN * em };
         let graph_w = 8.4 * em;
         let line_h = 1.35 * em;
         let h = line_h + 0.76 * em;
-        let mut cv = self.background(if self.graph { graph_x + graph_w } else { end } + Self::PAD * em, h, h);
+        let mut cv = self.background(if self.graph { graph_x + graph_w } else { end } + Self::PAD * em, h, h, with_box);
         let base = self.baseline(t, 0.38 * em, line_h);
         for (x, s, rgb) in texts {
             t.draw(&mut cv, x, base, s, rgb);
@@ -313,7 +336,7 @@ impl Scene {
         Picture { canvas: cv, graph }
     }
 
-    fn draw_card(&self, t: &Text) -> Picture {
+    fn draw_card(&self, t: &Text, with_box: bool) -> Picture {
         let em = self.px;
         let (pad_x, pad_top, pad_bottom, gap) = (1.0 * em, 0.7 * em, 0.75 * em, 0.7 * em);
         let (line_h, row_gap) = (1.4 * em, 0.18 * em);
@@ -331,7 +354,7 @@ impl Scene {
         let rows_h = n * line_h + (n - 1.0).max(0.0) * row_gap;
         let graph_h = if self.graph { 2.5 * em } else { 0.0 };
         let graph_top = pad_top + rows_h + if self.graph && n > 0.0 { row_gap + 0.3 * em } else { 0.0 };
-        let mut cv = self.background(inner_w + 2.0 * pad_x, graph_top + graph_h + pad_bottom, 0.95 * em);
+        let mut cv = self.background(inner_w + 2.0 * pad_x, graph_top + graph_h + pad_bottom, Self::CORNER * em, with_box);
         let mut y = pad_top;
         for r in &self.rows {
             let base = self.baseline(t, y, line_h);

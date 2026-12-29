@@ -3,6 +3,7 @@ use crate::util::{log, wide};
 use minitoring_core::{
     config::Metrics,
     overlay::{Readings, Unit},
+    past::Past,
     status::{Status, Why},
 };
 use std::ffi::c_void;
@@ -21,29 +22,28 @@ unsafe fn proc<T: Copy>(m: HMODULE, name: PCSTR) -> Option<T> {
 
 // ---- CPU load ----
 
+// Loads and watts are averages over about the last second, however often they are asked for: `Past`.
+
+/// (idle, total) time of all cores together.
 #[derive(Default)]
-struct CpuLoad {
-    idle: u64,
-    total: u64,
-}
+struct CpuLoad(Past<(u64, u64)>);
 impl CpuLoad {
-    fn read(&mut self) -> Option<f32> {
+    fn read(&mut self, now: f64) -> Option<f32> {
         let (mut i, mut k, mut u) = Default::default();
         unsafe { GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)).ok()? };
         let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
         let (idle, total) = (n(i), n(k) + n(u)); // kernel time includes idle
-        let (di, dt) = (idle - self.idle, total - self.total);
-        let first = self.total == 0;
-        (self.idle, self.total) = (idle, total);
-        (!first && dt > 0).then_some((100.0 * (1.0 - di as f64 / dt as f64)) as f32)
+        let (_, (idle0, total0)) = self.0.look(now, (idle, total))?;
+        let (di, dt) = (idle.checked_sub(idle0)?, total.checked_sub(total0)?);
+        (dt > 0).then_some((100.0 * (1.0 - di as f64 / dt as f64)) as f32)
     }
 }
 
 /// Load of the busiest core. A game often waits for one core while the average looks low.
 #[derive(Default)]
-struct Cores(Vec<(i64, i64)>); // (idle, total) of each
+struct Cores(Past<Vec<(i64, i64)>>); // (idle, total) of each
 impl Cores {
-    fn read(&mut self) -> Option<f32> {
+    fn read(&mut self, now: f64) -> Option<f32> {
         const TIMES: i32 = 8;
         #[repr(C)]
         #[derive(Clone, Copy, Default)]
@@ -59,12 +59,12 @@ impl Cores {
             return None;
         }
         let new: Vec<_> = t[..size as usize / size_of::<Times>()].iter().map(|t| (t.idle, t.kernel + t.user)).collect();
-        let old = std::mem::replace(&mut self.0, new);
-        if old.len() != self.0.len() {
+        let (_, old) = self.0.look(now, new.clone())?;
+        if old.len() != new.len() {
             return None;
         }
         let load = |(a, b): (&(i64, i64), &(i64, i64))| (b.1 > a.1).then(|| 100.0 * (1.0 - (b.0 - a.0) as f32 / (b.1 - a.1) as f32));
-        old.iter().zip(&self.0).filter_map(load).reduce(f32::max).map(|v| v.clamp(0.0, 100.0))
+        old.iter().zip(&new).filter_map(load).reduce(f32::max).map(|v| v.clamp(0.0, 100.0))
     }
 }
 
@@ -81,7 +81,8 @@ struct Energy {
     dev: HANDLE,
     channel: usize,
     count: usize,
-    last: Option<(u64, u64)>,
+    /// What the meter said: the energy, and its own time.
+    past: Past<(u64, u64)>,
 }
 impl Energy {
     fn open() -> Option<Self> {
@@ -111,7 +112,7 @@ impl Energy {
                 if found.is_none() {
                     let _ = CloseHandle(dev);
                 }
-                found.map(|(channel, count)| Energy { dev, channel, count, last: None })
+                found.map(|(channel, count)| Energy { dev, channel, count, past: Past::default() })
             })
         }
     }
@@ -145,13 +146,13 @@ impl Energy {
         }
         Some((found?, count))
     }
-    fn read(&mut self) -> Option<f32> {
+    fn read(&mut self, now: f64) -> Option<f32> {
         let mut b = vec![0u8; self.count * 16];
         unsafe { Self::ask(self.dev, 0x22400C, &mut b)? };
         let at = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
-        let now = (at(self.channel * 16), at(self.channel * 16 + 8));
-        let last = self.last.replace(now)?;
-        let (de, dt) = (now.0.checked_sub(last.0)?, now.1.checked_sub(last.1)?);
+        let new = (at(self.channel * 16), at(self.channel * 16 + 8));
+        let (_, last) = self.past.look(now, new)?;
+        let (de, dt) = (new.0.checked_sub(last.0)?, new.1.checked_sub(last.1)?);
         // picowatt-hours over 100 ns ticks
         (dt > 0).then_some((de as f64 * 3600e-12 / (dt as f64 * 1e-7)) as f32).filter(|w| *w < 2000.0)
     }
@@ -326,7 +327,8 @@ const ENGINE: i32 = 5;
 
 struct Gpu {
     a: Adapter,
-    last: Option<(u64, f64)>,
+    /// How long the 3D engine had worked.
+    past: Past<u64>,
     power: Option<Power>,
     /// The segments that are the card's own memory.
     own_memory: Vec<u64>,
@@ -376,7 +378,7 @@ impl Gpu {
             for a in all.iter().filter(|a| a.handle != best.handle) {
                 D3DKMTCloseAdapter(&a.handle);
             }
-            let mut g = Self { a: best, last: None, power: None, own_memory: Vec::new() };
+            let mut g = Self { a: best, past: Past::default(), power: None, own_memory: Vec::new() };
             g.busy()?; // nothing for the software adapter of a computer without a graphics driver
             let segments = g.ask(ADAPTER, 0).map_or(0, |r| r[0] as u32 as u64);
             let shared = |r: &[u64; 97]| r[5] as u32 != 0; // the part that is ordinary system memory
@@ -405,8 +407,8 @@ impl Gpu {
         let hz = unsafe { Self::info::<[u64; 7]>(self.a.handle, ENGINE_PERF) }?[1];
         (hz > 0).then_some(hz as f32 / 1e6)
     }
-    /// `load`: the one to show again if it was measured just now. Nothing at all: the card has to be opened again.
-    fn read(&mut self, m: &Metrics, load: Option<f32>) -> Option<Unit> {
+    /// Nothing at all: the card has to be opened again.
+    fn read(&mut self, m: &Metrics, now: f64) -> Option<Unit> {
         let perf = if m.temp || m.power { Some(self.perf()?) } else { None };
         let mut u = Unit::default();
         if let Some(p) = &perf {
@@ -421,13 +423,9 @@ impl Gpu {
             }
         }
         let busy = self.busy()?;
-        if m.load && load.is_some() {
-            u.load = load;
-        } else if m.load {
-            let t = crate::util::now();
-            if let Some((b0, t0)) = self.last.replace((busy, t)) {
-                u.load = Some((busy.saturating_sub(b0) as f64 / 1e7 / (t - t0).max(1e-3) * 100.0).min(100.0) as f32);
-            }
+        if m.load {
+            let before = self.past.look(now, busy);
+            u.load = before.map(|(ago, b0)| (busy.saturating_sub(b0) as f64 / 1e7 / ago * 100.0).min(100.0) as f32);
         }
         Some(u)
     }
@@ -469,9 +467,8 @@ pub struct Sensors {
     /// Why there is no processor temperature.
     temp_why: Option<Why>,
     gpu: Option<Gpu>,
-    ticks: u32,
-    /// The last readings and their time.
-    last: (Readings, f64),
+    /// A card that is gone is looked for again, but not before this time.
+    gpu_wait: f64,
 }
 impl Sensors {
     pub fn open() -> Self {
@@ -489,16 +486,7 @@ impl Sensors {
             e if e != NO_PAWNIO && !crate::task::elevated() => Why::Rights,
             _ => Why::Driver,
         });
-        Self {
-            load: CpuLoad::default(),
-            cores: Cores::default(),
-            energy,
-            temp: temp.ok(),
-            temp_why,
-            gpu,
-            ticks: 0,
-            last: (Readings::default(), 0.0),
-        }
+        Self { load: CpuLoad::default(), cores: Cores::default(), energy, temp: temp.ok(), temp_why, gpu, gpu_wait: 0.0 }
     }
     /// Writes into `s` what this computer doesn't tell. The watts of the graphics card are only known
     /// once a view has asked for them; until then what was found out the last time is kept.
@@ -514,36 +502,32 @@ impl Sensors {
     }
     /// Only asks for what the current view shows.
     pub fn read(&mut self, m: &Metrics) -> Readings {
-        // Loads and watts are averages since the last look. Right after it, when a setting was changed,
-        // there is nothing to average yet and the last ones still hold.
         let now = crate::util::now();
-        let last = if now - self.last.1 < 0.25 { self.last.0 } else { Readings::default() };
         let mut r = Readings {
             cpu: Unit {
                 temp: self.temp.as_ref().filter(|_| m.temp).and_then(|t| t.read()),
-                load: if m.load { last.cpu.load.or_else(|| self.load.read()) } else { None },
-                power: self.energy.as_mut().filter(|_| m.power).and_then(|e| last.cpu.power.or_else(|| e.read())),
+                load: if m.load { self.load.read(now) } else { None },
+                power: self.energy.as_mut().filter(|_| m.power).and_then(|e| e.read(now)),
             },
-            core: if m.core { last.core.or_else(|| self.cores.read()) } else { None },
+            core: if m.core { self.cores.read(now) } else { None },
             ram: if m.ram { memory_in_use() } else { None },
             time: m.time.then(|| unsafe { GetLocalTime() }).map(|t| (t.wHour as u8, t.wMinute as u8)),
             ..Default::default()
         };
-        self.ticks += 1;
-        if self.gpu.is_none() && self.ticks.is_multiple_of(10) {
+        if self.gpu.is_none() && now >= self.gpu_wait {
             self.gpu = Gpu::open(); // the driver was updated or restarted
+            self.gpu_wait = now + 10.0;
         }
         if let Some(g) = &mut self.gpu {
-            match g.read(m, last.gpu.load) {
+            match g.read(m, now) {
                 Some(u) => {
                     r.gpu = u;
                     r.vram = if m.vram { g.memory() } else { None };
                     r.clock = if m.clock { g.clock() } else { None };
                 }
-                None => self.gpu = None,
+                None => (self.gpu, self.gpu_wait) = (None, now + 10.0),
             }
         }
-        self.last = (r, if last == Readings::default() { now } else { self.last.1 });
         r
     }
 }

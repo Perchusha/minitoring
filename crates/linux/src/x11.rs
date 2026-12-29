@@ -96,6 +96,10 @@ pub struct X {
     gamescope: bool,
     /// Where the picture is on the screen.
     area: Rect,
+    /// How large the window is.
+    size: (i32, i32),
+    /// In gamescope: the part of the window where the picture was before, and still is.
+    stale: Option<Rect>,
     /// Windows whose frames are counted: the event id and the game's top-level window.
     counted: HashMap<Window, (u32, Window)>,
     /// Came in with the last events.
@@ -150,7 +154,8 @@ impl X {
         conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
         conn.sync()?;
         let area = Rect { x: 0, y: 0, w: 0, h: 0 };
-        Ok(Self { conn, root, atoms, overlay, gc, state: State::Hidden, gamescope, area, counted: HashMap::new(), messages: Vec::new() })
+        let (state, size, counted, messages) = (State::Hidden, (1, 1), HashMap::new(), Vec::new());
+        Ok(Self { conn, root, atoms, overlay, gc, state, gamescope, area, size, stale: None, counted, messages })
     }
     pub fn fd(&self) -> i32 {
         self.conn.stream().as_raw_fd()
@@ -326,18 +331,40 @@ impl X {
         self.conn.put_image(ImageFormat::Z_PIXMAP, self.overlay, self.gc, r.w as u16, r.h as u16, x, y, 0, 32, &bytes)?;
         Ok(self.conn.flush()?)
     }
-    /// Returns true if the picture has to be drawn again.
+    /// Puts the whole picture. In gamescope the same request wipes what the picture has left where it
+    /// was before: a window that is seen between a wipe and a picture gives an empty frame.
+    pub fn draw_all(&mut self, px: &[u32]) -> Result<(), Error> {
+        let (mx, my) = self.margin();
+        let new = Rect { x: mx, y: my, w: self.area.w, h: self.area.h };
+        let Some(old) = self.stale.take() else { return self.draw(Rect { x: 0, y: 0, ..new }, px) };
+        // one picture over both places, with nothing around the new one
+        let (x, y) = (old.x.min(new.x), old.y.min(new.y));
+        let (w, h) = ((old.x + old.w).max(new.x + new.w) - x, (old.y + old.h).max(new.y + new.h) - y);
+        let mut all = vec![0; (w * h) as usize];
+        for (row, line) in px.chunks_exact(new.w as usize).enumerate() {
+            let at = ((new.y - y) as usize + row) * w as usize + (new.x - x) as usize;
+            all[at..at + line.len()].copy_from_slice(line);
+        }
+        self.draw(Rect { x: x - mx, y: y - my, w, h }, &all)
+    }
+    /// Returns true if the picture has to be drawn again, with `draw_all`.
     pub fn place(&mut self, r: Rect) -> Result<bool, Error> {
         if r == self.area {
             return Ok(false);
         }
+        if self.gamescope && self.state == State::Shown {
+            let (x, y) = self.margin();
+            let (old, s) = (Rect { x, y, w: self.area.w, h: self.area.h }, self.stale.unwrap_or(Rect { x, y, w: 0, h: 0 }));
+            let (x, y) = (old.x.min(s.x), old.y.min(s.y));
+            self.stale = Some(Rect { x, y, w: (old.x + old.w).max(s.x + s.w) - x, h: (old.y + old.h).max(s.y + s.h) - y });
+        }
         self.area = r;
         let (mx, my) = self.margin();
-        let size = ConfigureWindowAux::new().width((r.w + mx) as u32).height((r.h + my) as u32);
+        // in gamescope the window only grows. A picture on its way somewhere would ask for another size
+        // at every step, and what is left over of the window is as empty as the way from the corner
+        self.size = if self.gamescope { (self.size.0.max(r.w + mx), self.size.1.max(r.h + my)) } else { (r.w, r.h) };
+        let size = ConfigureWindowAux::new().width(self.size.0 as u32).height(self.size.1 as u32);
         self.conn.configure_window(self.overlay, &size.x(r.x - mx).y(r.y - my).stack_mode(StackMode::ABOVE))?;
-        if self.gamescope {
-            self.conn.clear_area(false, self.overlay, 0, 0, 0, 0)?;
-        }
         Ok(self.gamescope)
     }
     /// Returns true if it was hidden before: the picture is gone then.
@@ -354,7 +381,7 @@ impl X {
         match self.state {
             State::Shown if self.gamescope => {
                 self.conn.clear_area(false, self.overlay, 0, 0, 0, 0)?;
-                self.state = State::Wiped(Instant::now());
+                (self.state, self.stale) = (State::Wiped(Instant::now()), None);
             }
             State::Wiped(t) if t.elapsed() < WIPE => return Ok(()),
             State::Hidden => return Ok(()),

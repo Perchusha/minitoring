@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+The overlay no longer jumps into sight, or from one size to the next:
+
+- **It slides in and out.** Shown, the overlay comes down from under the top edge while it gets solid, and it leaves the same way when it is hidden or the game goes out of sight.
+- **The box flows into its new shape.** Another view, a reading that is switched on, a number that needs one digit more: the box grows or shrinks into the new size instead of jumping there. Text that stays where it is stays solid; text that moves leaves before the new one comes. Digits that change in their places are shown at once, as before.
+- On SteamOS in game mode a picture that moves or changes its size is wiped and drawn in one step, and the overlay's window no longer changes its size along with it.
+
+The numbers can come more often, and a busy computer no longer holds them back:
+
+- **How often the readings are updated is a setting.** The General page has **Update readings every**: 1 s, 0.5 s, 0.25 s or 0.1 s. It stays at one second until you change it; more often costs a little more of the processor.
+- Loads and watts are averages over the last second at every one of these rates, so they don't jump about when they are read more often.
+- **The graph no longer comes in pieces while the processor is full.** With every core busy the overlay had to wait for its turn: the numbers stood still, and the end of the graph fell behind and then jumped ahead. On Windows the overlay now runs at high priority, like Task Manager. When the graph is kept waiting all the same, the log says so.
+
+**A new icon**: two neon waves that cross each other on a flat dark tile, with no shadow and no depth. Both waves are grey while the overlay is hidden.
+
+Fixed: two quick clicks on the tray icon could open the settings window twice. A second start now brings the first window to the front, also while that one is still on its way to the screen.
+
 ## 0.5.1 - 2026-12-29
 
 - **A new icon**: a square tile with the line of a pulse on it, whose two peaks make an M. The settings window has it in its title bar.

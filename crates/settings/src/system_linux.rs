@@ -65,6 +65,25 @@ pub fn pause_keys(on: bool) {
 pub fn focus_existing() -> bool {
     x(|x| x.focus(ipc::SETTINGS_TITLE)).unwrap_or(false)
 }
+/// Is this the only settings window? Another one may be open or, after two quick clicks on the icon, still
+/// on its way to the screen: that one is brought to the front, and this one has nothing to do.
+/// `closing`: the other one is the old version, which an update is replacing right now.
+pub fn is_only(closing: bool) -> bool {
+    // a test copy has a folder of its own, so that it can run beside the real one
+    let dir = test_dir().or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(Into::into)).unwrap_or_else(std::env::temp_dir);
+    let Ok(f) = std::fs::File::create(dir.join("minitoring-settings.lock")) else { return true };
+    for _ in 0..50 {
+        if f.try_lock().is_ok() {
+            std::mem::forget(f); // the lock is held for as long as the file stays open: until this program ends
+            return true;
+        }
+        if !closing && focus_existing() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    closing // an old version that never left is replaced all the same
+}
 pub fn work_height() -> f32 {
     x(|x| x.work_height()).unwrap_or(720.0)
 }
