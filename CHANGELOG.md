@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.2 - 2026-12-29
 
 The overlay no longer jumps into sight, or from one size to the next:
 
