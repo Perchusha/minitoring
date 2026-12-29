@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-12-29
 
 The settings window was reworked:
 
@@ -9,7 +9,7 @@ The settings window was reworked:
 - **Russian.** The window, the menu of the icon and the messages follow the language of the system. The General page has a switch.
 - **A reading that this computer can't tell says why**, next to its tick: no PawnIO driver, no administrator rights, or nothing from the hardware.
 - The top of the window says whether the overlay is on and where it appears. The choice between games only and everywhere moved to the Games page.
-- The Games page keeps games, other open programs and programs that are not running apart, and shows their names and icons instead of file names. It tells an automatic answer from your own, and **Reset** takes yours back.
+- The Games page keeps games, other open programs and programs that are not running apart, and on Windows shows their names and icons instead of file names. It tells an automatic answer from your own, and **Reset** takes yours back.
 - The readings stand in the groups the overlay shows them in: processor and graphics card, frames, system.
 - A hotkey is changed by clicking the key itself, **Reset** brings the usual three back, and the keys for the next view and position are written next to those.
 - Sliders have a mark at the usual value, and a double click goes back to it.
