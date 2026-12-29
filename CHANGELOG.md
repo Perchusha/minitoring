@@ -16,6 +16,8 @@ The numbers can come more often, and a busy computer no longer holds them back:
 
 **A new icon**: two neon waves that cross each other on a flat dark tile, with no shadow and no depth. Both waves are grey while the overlay is hidden.
 
+The files of a release keep their old names beside the new ones for a month after 0.5.1, not for one release only. A copy of 0.5.0 or older that was not running on the day of 0.5.1 still updates by itself.
+
 Fixed: the Look page of the settings had a scroll bar although all of it was in sight, and with the overlay in the center its last line was cut off. The note about the center now stands under the preview, which gets lower to make room for it, so nothing on the page moves and nothing has to be scrolled. The first start in Russian fits into its window too.
 
 Fixed: two quick clicks on the tray icon could open the settings window twice. A second start now brings the first window to the front, also while that one is still on its way to the screen.

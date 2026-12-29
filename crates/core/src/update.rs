@@ -39,7 +39,7 @@ impl fmt::Display for Version {
 
 /// The files of a release as they are called on GitHub: both say which version and which system they are for.
 /// Copies up to 0.5.0 look for `Minitoring-Setup-<version>.exe` and `Minitoring-SteamOS.tar.gz` instead,
-/// so the first release with these names has them under the old ones too.
+/// so the releases of the first month with these names have them under the old ones too.
 pub fn installer_name(v: Version) -> String {
     format!("Minitoring-{v}-Windows-Setup.exe")
 }
