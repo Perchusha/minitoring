@@ -182,6 +182,9 @@ impl Monitor {
         if let (Some(old), Some(was)) = (self.picture.take().filter(|_| in_place), &self.scene) {
             self.change = Morph::next(before, (&old, was, self.overlay.at.x), (&p.canvas, &scene, at.x), now());
         }
+        if at != self.overlay.at {
+            self.graph_look = NOWHERE; // the graph comes along to a new place, also when it is as large as it was
+        }
         (self.size, self.overlay.at, self.picture) = (size, at, Some(p.canvas));
         (self.home, self.scale, self.scene, self.stale) = (home, area.scale, Some(scene), false);
         match (p.graph, &mut self.graph) {
@@ -326,6 +329,42 @@ mod tests {
         let mut r = Readings::default();
         f.fill(&mut r, &Metrics { low01: true, ..Metrics::default() });
         (r.fps, r.low01)
+    }
+    /// The graph is a window of its own, and has to come along when the overlay changes its place in the
+    /// same step as its numbers. Nothing is shown here: the windows are made and moved out of sight.
+    #[test]
+    fn the_graph_comes_along_to_a_new_place() {
+        use minitoring_core::config::View;
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        overlay_win::register_class();
+        let area = Area { rect: RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, scale: 1.0 };
+        let mut cfg = Config { view: View::Graph, place: Place::Right, ..Config::default() };
+        let mut r = Readings { fps: Some(141), ..Default::default() };
+        let mut device = None;
+        let mut m = Monitor::new(0, HWND::default(), "", Frames::default()).unwrap();
+        m.update(&cfg, &r, &area, &mut device);
+        if !m.has_graph() {
+            return; // a machine without the graphics a graph needs
+        }
+        let left_top = |h: HWND| {
+            let mut r = RECT::default();
+            let _ = unsafe { GetWindowRect(h, &mut r) };
+            (r.left, r.top)
+        };
+        let places = |m: &Monitor| (left_top(m.overlay.hwnd), left_top(m.graph.as_ref().unwrap().0.hwnd));
+        let (text, graph) = places(&m);
+        let inside = (graph.0 - text.0, graph.1 - text.1);
+        assert!(text.0 > 1000 && inside.0 > 0 && inside.1 > 0, "{text:?} {graph:?}");
+        for (place, fps) in [(Place::Left, 138), (Place::Right, 138), (Place::Left, 138), (Place::Center, 152), (Place::Right, 147)] {
+            let before = places(&m).0;
+            (cfg.place, r.fps) = (place, Some(fps));
+            m.update(&cfg, &r, &area, &mut device);
+            let (text, graph) = places(&m);
+            assert_ne!(text, before, "{place:?}: the overlay has not moved");
+            if place != Place::Center {
+                assert_eq!((graph.0 - text.0, graph.1 - text.1), inside, "{place:?}: the graph is not where the overlay is");
+            }
+        }
     }
     #[test]
     fn two_games_are_counted_apart() {

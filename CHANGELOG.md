@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Fixed: with the graph on, moving the overlay to another place of the screen could leave the line of the graph behind where the overlay had been. It happened when the numbers changed at the same moment, which they nearly always do with readings that are updated often.
+
 ## 0.5.2 - 2026-12-29
 
 The overlay no longer jumps into sight, or from one size to the next:
