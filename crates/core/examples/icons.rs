@@ -1,4 +1,5 @@
-//! Draws the icons: a square tile with the line of a pulse on it, whose two peaks make the M of Minitoring.
+//! Draws the icons: a flat dark tile with two neon waves that cross each other. There is no shadow, no glow
+//! and no depth in it: every pixel is the tile, one wave or the other.
 //! cargo run -p minitoring-core --example icons -- assets
 //! A second argument names a picture to write with every size on it, for judging the small ones.
 
@@ -6,43 +7,51 @@ type Colour = [f32; 3];
 /// The tile is as wide as it is tall. All measures are thirty-seconds of its side.
 const SIDE: f32 = 32.0;
 const CORNER: f32 = 7.4;
-const TOP: Colour = [34.0, 46.0, 57.0];
-const BOTTOM: Colour = [11.0, 15.0, 19.0];
-/// Flat, up, half down, up again, down and flat.
-const LINE: [(f32, f32); 7] = [(4.5, 20.5), (8.8, 20.5), (12.4, 9.2), (16.0, 17.2), (19.6, 9.2), (23.2, 20.5), (27.5, 20.5)];
-/// The same for the smallest icons, next to the clock: larger on its tile, so the two peaks stay apart.
-const SMALL: [(f32, f32); 7] = [(3.0, 21.5), (7.6, 21.5), (11.8, 7.6), (16.0, 17.0), (20.2, 7.6), (24.4, 21.5), (29.0, 21.5)];
-/// Where the colour under the line has faded away.
-const FLOOR: f32 = 28.0;
-/// The line runs from the blue the overlay writes CPU in to the mint of its FPS.
-const FROM: Colour = [123.0, 160.0, 248.0];
-const TO: Colour = [143.0, 240.0, 212.0];
+const TILE: Colour = [11.0, 11.0, 20.0];
+/// The wave that lies below, and the one across it.
+const BELOW: Colour = [25.0, 240.0, 255.0];
+const ABOVE: Colour = [255.0, 47.0, 208.0];
 /// While the overlay is hidden.
 const OFF: Colour = [142.0, 154.0, 163.0];
+/// One wave as two curves that meet in the middle of the tile: start, two handles, the middle, two handles,
+/// the end. The other wave is the same one upside down. Every size has this one picture, the smallest too.
+const WAVE: [(f32, f32); 7] = [(5.0, 19.0), (9.0, 7.0), (12.5, 7.0), (16.0, 16.0), (19.5, 25.0), (23.0, 25.0), (27.0, 13.0)];
+/// Half the width of a wave.
+const HALF: f32 = 1.3;
 
 fn mix(a: Colour, b: Colour, k: f32) -> Colour {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k.clamp(0.0, 1.0))
 }
-/// How far the point is from the line, and how high the line is above or below it.
-fn line(points: &[(f32, f32); 7], u: f32, v: f32) -> (f32, Option<f32>) {
-    let mut height = None;
-    let far = points.windows(2).map(|w| {
-        let ((ax, ay), (bx, by)) = (w[0], w[1]);
-        if (ax..=bx).contains(&u) {
-            height = Some(ay + (by - ay) * (u - ax) / (bx - ax));
+/// A wave as many short lines. `flip`: the other one, upside down.
+fn wave(flip: bool) -> Vec<(f32, f32)> {
+    const STEPS: usize = 24;
+    let mut line = vec![(WAVE[0].0, if flip { SIDE - WAVE[0].1 } else { WAVE[0].1 })];
+    for curve in [&WAVE[..4], &WAVE[3..]] {
+        for i in 1..=STEPS {
+            let t = i as f32 / STEPS as f32;
+            let share = [(1.0 - t).powi(3), 3.0 * (1.0 - t).powi(2) * t, 3.0 * (1.0 - t) * t * t, t.powi(3)];
+            let (x, y) = curve.iter().zip(share).fold((0.0, 0.0), |at, (p, k)| (at.0 + p.0 * k, at.1 + p.1 * k));
+            line.push((x, if flip { SIDE - y } else { y }));
         }
+    }
+    line
+}
+/// How far the point is from the line.
+fn far(line: &[(f32, f32)], u: f32, v: f32) -> f32 {
+    let from = |w: &[(f32, f32)]| {
+        let ((ax, ay), (bx, by)) = (w[0], w[1]);
         let t = (((u - ax) * (bx - ax) + (v - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2))).clamp(0.0, 1.0);
         ((u - ax - t * (bx - ax)).powi(2) + (v - ay - t * (by - ay)).powi(2)).sqrt()
-    });
-    (far.fold(f32::MAX, f32::min), height)
+    };
+    line.windows(2).map(from).fold(f32::MAX, f32::min)
 }
 
 /// One icon as RGBA, `size` pixels a side.
 fn draw(size: usize, on: bool) -> Vec<u8> {
     let px = size as f32 / SIDE; // pixels in one measure
-    let detail = size >= 24; // the small ones keep to the tile and the line
-    let points = if detail { &LINE } else { &SMALL };
-    let thick = (1.3 * px).max(0.95) / px;
+    let half = (HALF * px).max(0.95) / px; // never under a pixel
+    let colours = if on { [BELOW, ABOVE] } else { [OFF, OFF] };
+    let waves = [wave(false), wave(true)];
     let mut out = Vec::with_capacity(size * size * 4);
     for i in 0..size * size {
         let (u, v) = (((i % size) as f32 + 0.5) / px, ((i / size) as f32 + 0.5) / px);
@@ -50,27 +59,7 @@ fn draw(size: usize, on: bool) -> Vec<u8> {
         let (dx, dy) = ((u - SIDE / 2.0).abs() - (SIDE / 2.0 - CORNER), (v - SIDE / 2.0).abs() - (SIDE / 2.0 - CORNER));
         let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - CORNER;
         let tile = (0.5 - outside * px).clamp(0.0, 1.0);
-        let mut c = mix(TOP, BOTTOM, v / SIDE);
-        if detail {
-            // a thin lighter edge, stronger at the top, as if lit from above
-            let edge = (1.0 - (outside * px + 1.0).abs()).clamp(0.0, 1.0) * 0.16 * (1.0 - v / SIDE);
-            c = mix(c, [255.0; 3], edge);
-        }
-        let colour = if on { mix(FROM, TO, (u - points[0].0) / (points[6].0 - points[0].0)) } else { OFF };
-        let (far, height) = line(points, u, v);
-        // under the line its colour fades away towards one floor, the way a graph is filled
-        if let Some(h) = height.filter(|h| v > *h) {
-            let fade = (1.0 - (v - h) / (FLOOR - h)).clamp(0.0, 1.0);
-            c = mix(c, colour, fade * fade * if on { 0.38 } else { 0.14 });
-        }
-        c = mix(c, colour, (thick - far) * px + 0.5);
-        if detail {
-            // the point the line has reached
-            let (ex, ey) = points[6];
-            let r = ((u - ex).powi(2) + (v - ey).powi(2)).sqrt();
-            c = mix(c, colour, (1.0 - r / 4.2).clamp(0.0, 1.0) * 0.35);
-            c = mix(c, mix(colour, [255.0; 3], 0.55), (2.1 - r) * px + 0.5);
-        }
+        let c = waves.iter().zip(colours).fold(TILE, |c, (line, colour)| mix(c, colour, (half - far(line, u, v)) * px + 0.5));
         out.extend(c.map(|x| x.round().clamp(0.0, 255.0) as u8));
         out.push((tile * 255.0).round() as u8);
     }

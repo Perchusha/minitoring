@@ -14,6 +14,8 @@ The numbers can come more often, and a busy computer no longer holds them back:
 - Loads and watts are averages over the last second at every one of these rates, so they don't jump about when they are read more often.
 - **The graph no longer comes in pieces while the processor is full.** With every core busy the overlay had to wait for its turn: the numbers stood still, and the end of the graph fell behind and then jumped ahead. On Windows the overlay now runs at high priority, like Task Manager. When the graph is kept waiting all the same, the log says so.
 
+**A new icon**: two neon waves that cross each other on a flat dark tile, with no shadow and no depth. Both waves are grey while the overlay is hidden.
+
 Fixed: two quick clicks on the tray icon could open the settings window twice. A second start now brings the first window to the front, also while that one is still on its way to the screen.
 
 ## 0.5.1 - 2026-12-29
