@@ -2,6 +2,7 @@
 //! and environment belong to the person's ordinary programs, so neither may decide what gets started or overwritten.
 use minitoring_core::{ipc, update};
 use std::path::{Path, PathBuf};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
@@ -24,6 +25,18 @@ pub fn system_dir() -> PathBuf {
     let mut buf = [0u16; 260];
     let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
     PathBuf::from(String::from_utf16_lossy(&buf[..n.min(buf.len())]))
+}
+/// `C:\Windows`, where Explorer is.
+pub fn windows_dir() -> PathBuf {
+    system_dir().parent().map(Path::to_path_buf).unwrap_or_default()
+}
+/// The language Windows shows its own windows in, as a code such as "ru".
+pub fn language() -> &'static str {
+    // the low ten bits are the language, the rest is the country
+    match unsafe { GetUserDefaultUILanguage() } & 0x3FF {
+        0x19 => "ru",
+        _ => "en",
+    }
 }
 pub fn program_files() -> Option<PathBuf> {
     unsafe {

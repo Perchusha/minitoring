@@ -1,6 +1,10 @@
 //! The icon next to the clock and its menu, on the desktop. Game mode has no place for one.
+use crate::system;
 use ksni::{blocking::*, menu::*, Icon, MenuItem, ToolTip};
-use minitoring_core::config::{Config, Place, View};
+use minitoring_core::{
+    config::{Config, Place, View},
+    words::{fill, Words},
+};
 use std::{
     io::{Read, Write},
     os::{fd::AsRawFd, unix::net::UnixStream},
@@ -29,12 +33,15 @@ struct State {
     keys: [String; 3],
     /// The last active program and whether it counts as a game.
     app: Option<(String, bool)>,
+    /// The language of the menu, as its code.
+    language: &'static str,
 }
 impl State {
     fn new(cfg: &Config, app: Option<(String, bool)>) -> Self {
         let h = &cfg.hotkeys;
         let keys = [h.toggle, h.next_view, h.next_place].map(|k| k.to_string());
-        Self { visible: cfg.visible, on_desktop: cfg.on_desktop, view: cfg.view, place: cfg.place, keys, app }
+        let language = cfg.language.words(&system::language()).code;
+        Self { visible: cfg.visible, on_desktop: cfg.on_desktop, view: cfg.view, place: cfg.place, keys, app, language }
     }
 }
 
@@ -72,7 +79,7 @@ fn entry(text: &str, c: Command) -> MenuItem<Item> {
 fn check(text: String, checked: bool, c: Command) -> MenuItem<Item> {
     CheckmarkItem { label: text, checked, activate: Box::new(move |t: &mut Item, _| t.send(c)), ..Default::default() }.into()
 }
-fn choice(titles: [&str; 3], selected: usize, c: fn(usize) -> Command) -> MenuItem<Item> {
+fn choice(titles: [&'static str; 3], selected: usize, c: fn(usize) -> Command) -> MenuItem<Item> {
     let options = titles.map(|t| RadioItem { label: t.into(), ..Default::default() }).into();
     RadioGroup { selected, select: Box::new(move |t: &mut Item, i, _| t.send(c(i))), options }.into()
 }
@@ -91,28 +98,29 @@ impl ksni::Tray for Item {
         if self.state.visible { &self.on } else { &self.off }.clone()
     }
     fn tool_tip(&self) -> ToolTip {
-        let description = if self.state.visible { "The overlay appears in games" } else { "The overlay is hidden" };
-        let description = if self.state.visible && self.state.on_desktop { "The overlay is shown" } else { description };
+        let w = Words::of(self.state.language);
+        let description = if self.state.visible { w.tip_in_games } else { w.tip_hidden };
+        let description = if self.state.visible && self.state.on_desktop { w.tip_shown } else { description };
         ToolTip { title: "Minitoring".into(), description: description.into(), ..Default::default() }
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let s = &self.state;
+        let (s, w) = (&self.state, Words::of(self.state.language));
         let mut m = vec![
-            check(with_key("Show overlay", &s.keys[0]), s.visible, Command::Toggle),
+            check(with_key(w.show_overlay, &s.keys[0]), s.visible, Command::Toggle),
             MenuItem::Separator,
-            head(with_key("View", &s.keys[1])),
-            choice(View::ALL.map(View::title), s.view as usize, |i| Command::View(View::ALL[i])),
+            head(with_key(w.view, &s.keys[1])),
+            choice(View::ALL.map(|v| w.view(v)), s.view as usize, |i| Command::View(View::ALL[i])),
             MenuItem::Separator,
-            head(with_key("Position", &s.keys[2])),
-            choice(Place::ALL.map(Place::title), s.place as usize, |i| Command::Place(Place::ALL[i])),
+            head(with_key(w.position, &s.keys[2])),
+            choice(Place::ALL.map(|p| w.place(p)), s.place as usize, |i| Command::Place(Place::ALL[i])),
             MenuItem::Separator,
         ];
         if let Some((name, game)) = &s.app {
-            m.push(check(format!("{} is a game", plain(name)), *game, Command::ToggleGame));
+            m.push(check(fill(w.is_a_game, &[&plain(name)]), *game, Command::ToggleGame));
             m.push(MenuItem::Separator);
         }
-        m.push(entry("Settings…", Command::Settings));
-        m.push(entry("Quit", Command::Quit));
+        m.push(entry(w.settings_menu, Command::Settings));
+        m.push(entry(w.quit, Command::Quit));
         m
     }
 }
@@ -176,6 +184,7 @@ impl Tray {
 mod tests {
     use super::*;
     use ksni::Tray as _;
+    use minitoring_core::words::Language;
 
     #[test]
     fn both_icons_can_be_read() {
@@ -190,7 +199,7 @@ mod tests {
     fn menu_follows_the_settings_and_answers() {
         let (out, commands) = channel();
         let (bell, _ring) = UnixStream::pair().unwrap();
-        let cfg = Config { view: View::Graph, ..Config::default() };
+        let cfg = Config { view: View::Graph, language: Language::En, ..Config::default() };
         let state = State::new(&cfg, Some(("my_game.exe".into(), true)));
         let mut item = Item { state, on: vec![], off: vec![], out, bell };
         let mut checks = Vec::new();
@@ -209,5 +218,10 @@ mod tests {
         let chosen: Vec<_> = commands.try_iter().collect();
         let place = Command::Place(Place::Left);
         assert_eq!(chosen, [Command::Toggle, Command::View(View::Graph), place, Command::ToggleGame]);
+        // the same menu in Russian
+        item.state = State::new(&Config { language: Language::Ru, ..cfg }, None);
+        let first = item.menu().into_iter().find_map(|m| if let MenuItem::Checkmark(c) = m { Some(c.label) } else { None });
+        assert_eq!(first.as_deref(), Some("Показывать оверлей (F6)"));
+        assert_eq!(item.tool_tip().description, "Оверлей появляется в играх");
     }
 }

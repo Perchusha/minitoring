@@ -1,12 +1,14 @@
 //! The few places where the settings window talks to SteamOS and to the running overlay.
+use crate::Described;
 use minitoring_core::{
     games::{Kind, Rule},
     hotkey::Hotkey,
     ipc,
+    words::Words,
 };
 pub use minitoring_linux::{
     remote::Pressed,
-    system::{config_path, data_dir, test_dir},
+    system::{config_path, data_dir, language, test_dir},
 };
 use minitoring_linux::{remote::Remote, system};
 use std::cell::OnceCell;
@@ -23,18 +25,33 @@ pub fn harden() {}
 pub fn log(s: &str) {
     eprintln!("minitoring: {s}");
 }
-pub const AUTOSTART: &str = "Start with SteamOS";
-pub const ABOUT_GAMES: &str = "The overlay follows the active game, stays inside its window and counts its FPS. Games are recognised automatically. If Minitoring got one wrong, switch it here: start the program and it will appear in the list.";
+pub fn autostart(w: &Words) -> &'static str {
+    w.start_steamos
+}
+pub fn about_games(w: &Words) -> &'static str {
+    w.about_steamos
+}
+/// What a reading needs when the overlay runs without the rights for it.
+pub fn rights(w: &Words) -> &'static str {
+    w.needs_root
+}
+/// The name of the link to the folder with the settings. The log is not there: it goes to the journal.
+pub fn folder(w: &Words) -> &'static str {
+    w.open_folder
+}
 
-/// Programs that have a window open now, and what they are. Only programs that use X, as games do.
-pub fn programs(rules: &[Rule]) -> Vec<(String, Kind)> {
+/// Programs that have a window open now, what they are, and what the windows of games are called.
+/// Only programs that use X, as games do.
+pub fn programs(rules: &[Rule]) -> Vec<(String, Kind, Option<String>)> {
     // the tests draw the page without a screen
     if cfg!(test) {
         return Vec::new();
     }
-    let mut all = x(|x| x.programs(rules)).unwrap_or_default();
-    all.sort_by_key(|p| minitoring_core::games::file_name(&p.0).to_lowercase());
-    all
+    x(|x| x.programs(rules)).unwrap_or_default()
+}
+/// A file says nothing about its program here; the name comes from the window, see `programs`.
+pub fn describe(_: &str) -> Described {
+    Described::default()
 }
 pub fn tell_reload() {
     if !cfg!(test) {
@@ -50,6 +67,19 @@ pub fn focus_existing() -> bool {
 }
 pub fn work_height() -> f32 {
     x(|x| x.work_height()).unwrap_or(720.0)
+}
+/// Width of the screen in its own pixels, or 0 if X doesn't say.
+pub fn screen_width() -> u32 {
+    if cfg!(test) {
+        return 1280;
+    }
+    x(|x| x.screen_width()).unwrap_or(0)
+}
+/// Opens a web page or a folder with the program the desktop has for it.
+pub fn open(target: &str) {
+    if !cfg!(test) {
+        system::open(target);
+    }
 }
 pub fn pressed() -> Pressed {
     x(|x| x.pressed()).unwrap_or(Pressed::Nothing)

@@ -141,10 +141,18 @@ pub fn by_path(path: &str, rules: &[Rule]) -> Kind {
     }
 }
 
+/// Has the person decided about this program themselves?
+pub fn has_rule(rules: &[Rule], path: &str) -> bool {
+    rules.iter().any(|r| same_path(&r.path, path))
+}
 /// Remembers the person's answer, replacing an earlier one for the same program.
 pub fn set_rule(rules: &mut Vec<Rule>, path: &str, game: bool) {
-    rules.retain(|r| !same_path(&r.path, path));
+    remove_rule(rules, path);
     rules.push(Rule { path: path.to_string(), game });
+}
+/// Forgets the person's answer: the program is told apart automatically again.
+pub fn remove_rule(rules: &mut Vec<Rule>, path: &str) {
+    rules.retain(|r| !same_path(&r.path, path));
 }
 
 #[cfg(test)]
@@ -183,5 +191,10 @@ mod tests {
         set_rule(&mut rules, game, false);
         assert_eq!(rules.len(), 2);
         assert_eq!((by_path(chrome, &rules), by_path(game, &rules)), (Kind::Game, Kind::App));
+        assert!(has_rule(&rules, &chrome.to_lowercase()) && !has_rule(&rules, r"C:\Chrome\other.exe"));
+        remove_rule(&mut rules, &game.to_uppercase());
+        remove_rule(&mut rules, chrome);
+        assert!(rules.is_empty());
+        assert_eq!((by_path(chrome, &rules), by_path(game, &rules)), (Kind::App, Kind::Game), "decided automatically again");
     }
 }

@@ -36,6 +36,10 @@ pub fn is_installed() -> bool {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     test_dir().is_none() && program_dir() == home.join(".local/bin") && home.join(".config/systemd/user").join(SERVICE).exists()
 }
+/// The language the person has chosen for the system, as a code such as "ru_RU.UTF-8".
+pub fn language() -> String {
+    ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.is_empty()).unwrap_or_default()
+}
 pub fn seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -47,6 +51,12 @@ fn start(mut c: Command) {
         Ok(mut p) => drop(std::thread::spawn(move || p.wait())),
         Err(e) => eprintln!("minitoring: {}: {e}", c.get_program().display()),
     }
+}
+/// Opens a web page or a folder with the program the desktop has for it.
+pub fn open(target: &str) {
+    let mut c = Command::new("xdg-open");
+    c.arg(target).stdout(Stdio::null()).stderr(Stdio::null());
+    start(c);
 }
 /// Starts the settings program. Outside the service, whose end would otherwise take it along: an update
 /// restarts the service, and it is this program that installs the update.

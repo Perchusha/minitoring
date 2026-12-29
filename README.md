@@ -39,17 +39,17 @@ Each view has its own list, and you choose what is on it.
 | `Shift + F6` | Next view: Minimal, Detailed, Graph |
 | `Ctrl + F6` | Next position: left, center, right |
 
-Click the tray icon for the settings: which readings each view shows, font size, background, hotkeys and start with Windows. Right-click it for a quick menu.
+Click the tray icon for the settings: which readings each view shows, font size, background, hotkeys and start with Windows. The window shows the overlay as it will look in a game, and where this computer can't tell a reading, it says why. Right-click the icon for a quick menu. The window and the menu are in English and Russian: they follow the language of Windows, and the **General** page has a switch.
 
 ![The settings window](docs/settings.png)
 
-**The overlay appears only in games.** To see it on the desktop and in other programs too, turn on **Show on the desktop too, not only in games** on the last page of the settings.
+**The overlay appears only in games.** To see it on the desktop and in other programs too, choose **Everywhere** on the **Games** page of the settings.
 
-**Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. Every open game gets its own overlay, which stays inside the game's window and counts its FPS, also while you are in another program. Two games, two overlays. If Minitoring got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open.
+**Games are recognised automatically** by their folder (Steam, Epic, GOG, Xbox and others), by Windows' own list of games and by how they behave. Every open game gets its own overlay, which stays inside the game's window and counts its FPS, also while you are in another program. Two games, two overlays. If Minitoring got a program wrong, correct it on the **Games** page of the settings, or right-click the tray icon while the program is open. **Reset** next to your own answer leaves the program to Minitoring again.
 
 ## Updates
 
-Once a day Minitoring looks for a new release here on GitHub. If there is one, it installs it while no game is open: the overlay goes away for a few seconds and comes back as the new version. You can switch this off, or check right away, on the last page of the settings.
+Once a day Minitoring looks for a new release here on GitHub. If there is one, it installs it while no game is open: the overlay goes away for a few seconds and comes back as the new version. You can switch this off, or check right away, on the **General** page of the settings.
 
 Only releases signed with the project's key are installed. [SECURITY.md](SECURITY.md) has the details.
 

@@ -1,22 +1,48 @@
 //! The few places where the settings window talks to Windows and to the running overlay.
+use crate::Described;
 use minitoring_core::{
     games::{Kind, Rule},
     hotkey::*,
     ipc,
+    words::Words,
 };
 pub use minitoring_win::system::{data_dir, harden, program_dir, test_dir};
-use std::{io::Write, path::PathBuf};
-use windows::core::PCWSTR;
+use std::{ffi::c_void, io::Write, path::PathBuf};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::ExtractIconExW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub const AUTOSTART: &str = "Start with Windows";
-pub const ABOUT_GAMES: &str = "Every open game has its own overlay, which stays inside the game's window and counts its FPS. Games are recognised automatically. If Minitoring got one wrong, switch it here: start the program and it will appear in the list.";
+/// The language of the system, as a code such as "ru".
+pub fn language() -> String {
+    minitoring_win::system::language().to_string()
+}
+pub fn autostart(w: &Words) -> &'static str {
+    w.start_windows
+}
+pub fn about_games(w: &Words) -> &'static str {
+    w.about_windows
+}
+/// What a reading needs when the overlay runs without the rights for it.
+pub fn rights(w: &Words) -> &'static str {
+    w.needs_admin
+}
+/// The name of the link to the folder with the settings: here the log is in it too.
+pub fn folder(w: &Words) -> &'static str {
+    w.open_log
+}
 
-/// Programs that have a window open now, and what they are.
-pub fn programs(rules: &[Rule]) -> Vec<(String, Kind)> {
-    minitoring_win::open_programs().into_iter().map(|p| (p.clone(), minitoring_win::classify(&p, rules))).collect()
+/// Programs that have a window open now, and what they are. Windows has no better name for them than
+/// the one `describe` finds.
+pub fn programs(rules: &[Rule]) -> Vec<(String, Kind, Option<String>)> {
+    // the tests draw the page the same way on every computer
+    if cfg!(test) {
+        return Vec::new();
+    }
+    minitoring_win::open_programs().into_iter().map(|p| (p.clone(), minitoring_win::classify(&p, rules), None)).collect()
 }
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -72,6 +98,109 @@ pub fn work_height() -> f32 {
 fn windows_dpi() -> i32 {
     // the caption is 23 px tall at 96 DPI in every Windows we support; the ratio gives the scaling
     unsafe { (GetSystemMetrics(SM_CYCAPTION) * 96 / 23).max(96) }
+}
+/// Width of the main screen in its own pixels: a line of the overlay can't be wider than that.
+pub fn screen_width() -> u32 {
+    if cfg!(test) {
+        return 1280;
+    }
+    unsafe { GetSystemMetrics(SM_CXSCREEN).max(0) as u32 }
+}
+
+/// Opens a web page or a folder the way a click in Explorer would. This window usually has the rights
+/// of an administrator; handed over to Explorer, the browser starts with the person's own.
+pub fn open(target: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let explorer = minitoring_win::system::windows_dir().join("explorer.exe");
+    if let Err(e) = std::process::Command::new(explorer).arg(target).spawn() {
+        log(&format!("open {target}: {e}"));
+    }
+}
+
+/// What the program calls itself in its file, and its picture. Both are read as data: nothing of the
+/// program is run. Only for a file on a disk of this computer, not for one on the network or a device.
+pub fn describe(path: &str) -> Described {
+    let on_a_disk = matches!(path.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic());
+    if cfg!(test) || !on_a_disk {
+        return Described::default();
+    }
+    Described { name: own_name(path), icon: unsafe { picture(path) } }
+}
+/// The description the file carries, as Task Manager shows it, or else the name of the product.
+fn own_name(path: &str) -> Option<String> {
+    unsafe {
+        let file = wide(path);
+        let size = GetFileVersionInfoSizeW(PCWSTR(file.as_ptr()), None);
+        let mut data = vec![0u8; size as usize];
+        if size == 0 || GetFileVersionInfoW(PCWSTR(file.as_ptr()), None, size, data.as_mut_ptr() as *mut c_void).is_err() {
+            return None;
+        }
+        let (mut at, mut len) = (std::ptr::null_mut::<c_void>(), 0u32);
+        // the texts are kept by language and code page; the first pair there is will do
+        if !VerQueryValueW(data.as_ptr() as *const c_void, w!("\\VarFileInfo\\Translation"), &mut at, &mut len).as_bool() || len < 4 {
+            return None;
+        }
+        let language = std::slice::from_raw_parts(at as *const u16, 2).to_vec();
+        ["FileDescription", "ProductName"].into_iter().find_map(|field| {
+            let key = wide(&format!("\\StringFileInfo\\{:04x}{:04x}\\{field}", language[0], language[1]));
+            if !VerQueryValueW(data.as_ptr() as *const c_void, PCWSTR(key.as_ptr()), &mut at, &mut len).as_bool() || at.is_null() {
+                return None;
+            }
+            let text = String::from_utf16_lossy(std::slice::from_raw_parts(at as *const u16, len as usize));
+            Some(text.trim_matches(['\0', ' ']).to_string()).filter(|t| !t.is_empty())
+        })
+    }
+}
+/// The first icon of the file as width, height and RGBA.
+unsafe fn picture(path: &str) -> Option<(usize, usize, Vec<u8>)> {
+    let file = wide(path);
+    let mut icon = HICON::default();
+    if ExtractIconExW(PCWSTR(file.as_ptr()), 0, Some(&mut icon), None, 1) == 0 || icon.is_invalid() {
+        return None;
+    }
+    let mut info = ICONINFO::default();
+    let found = GetIconInfo(icon, &mut info).is_ok();
+    let dc = GetDC(None);
+    // every bitmap as four bytes a pixel, top row first
+    let read = |bitmap: HBITMAP| {
+        let mut b = BITMAP::default();
+        if bitmap.is_invalid() || GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut c_void)) == 0 {
+            return None;
+        }
+        let (w, h) = (b.bmWidth, b.bmHeight);
+        let header = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        };
+        let mut how = BITMAPINFO { bmiHeader: header, ..Default::default() };
+        let mut px = vec![0u8; (w.max(0) * h.max(0) * 4) as usize];
+        let rows = GetDIBits(dc, bitmap, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut how, DIB_RGB_COLORS);
+        (w > 0 && h > 0 && rows == h).then_some((w as usize, h as usize, px))
+    };
+    let (color, mask) = if found { (read(info.hbmColor), read(info.hbmMask)) } else { (None, None) };
+    ReleaseDC(None, dc);
+    for bitmap in [info.hbmColor, info.hbmMask] {
+        if !bitmap.is_invalid() {
+            let _ = DeleteObject(bitmap.into());
+        }
+    }
+    let _ = DestroyIcon(icon);
+    let (w, h, mut px) = color?;
+    px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2)); // from blue, green, red
+    if px.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        // an old icon: what is see-through is told by a second picture, white where nothing is drawn
+        let solid = |i: usize| mask.as_ref().filter(|m| (m.0, m.1) == (w, h)).is_none_or(|m| m.2[i * 4] == 0);
+        for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            p[3] = if solid(i) { 255 } else { 0 };
+        }
+    }
+    Some((w, h, px))
 }
 
 pub enum Pressed {

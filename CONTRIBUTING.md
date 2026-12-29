@@ -42,6 +42,8 @@ MINITORING_DIR=/tmp/try target/release/minitoring-linux --verbose
 | `crates/linux` | The overlay for SteamOS: window, sensors, frame times, tray. The settings window uses it to talk to the overlay |
 | `steamos` | The installer for SteamOS, and the same look as presets for MangoHud |
 
+Every text of the window, the menus and the messages is in `crates/core/src/words.rs`, English and Russian side by side. A new text goes there in both.
+
 ## Before a pull request
 
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`

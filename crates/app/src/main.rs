@@ -11,7 +11,16 @@ mod tray;
 mod util;
 
 use frames::Frame;
-use minitoring_core::{config::*, games, hotkey::Hotkey, ipc, overlay::Readings, update};
+use minitoring_core::{
+    config::*,
+    games,
+    hotkey::Hotkey,
+    ipc,
+    overlay::Readings,
+    status::{Status, Why},
+    update,
+    words::{fill, Words},
+};
 use minitoring_win::Kind;
 use monitor::{Frames, Monitor};
 use std::{cell::RefCell, path::PathBuf, sync::OnceLock};
@@ -65,6 +74,8 @@ struct App {
     device: Option<graph_win::Device>,
     readings: Readings,
     sensors: Option<sensors::Sensors>,
+    /// What this computer can't tell, as the settings window was told last.
+    status: Status,
     session: Option<frames::Session>,
     /// After a failure it is tried again, but not before this time.
     session_wait: f64,
@@ -162,6 +173,26 @@ impl App {
     fn metrics(&self) -> Metrics {
         *self.cfg.metrics()
     }
+    /// The texts of the menu and the messages, in the language of the settings.
+    fn words(&self) -> &'static Words {
+        self.cfg.language.words(minitoring_win::system::language())
+    }
+    /// Writes down what is missing on this computer and which programs turned out to be games, for the
+    /// settings window to explain. Only when something has changed.
+    fn share_status(&mut self) {
+        let mut s = self.status.clone();
+        s.frames = (!task::elevated()).then_some(Why::Rights);
+        s.learned = self.learned.iter().map(|r| r.path.clone()).collect();
+        if let Some(sensors) = &self.sensors {
+            sensors.describe(&mut s);
+        }
+        if s != self.status {
+            if let Err(e) = s.save(&data_dir()) {
+                log(&format!("status: {e}"));
+            }
+            self.status = s;
+        }
+    }
 
     /// Brings everything in line with the settings: what runs, what is stopped, what is on screen.
     fn apply(&mut self) {
@@ -193,7 +224,7 @@ impl App {
         self.tick();
     }
     fn update_tray(&self) {
-        let done = tray::update(self.main, self.cfg.visible, &self.cfg.hotkeys.toggle.to_string());
+        let done = tray::update(self.main, self.cfg.visible, &self.cfg.hotkeys.toggle.to_string(), self.words());
         unsafe {
             if done {
                 let _ = KillTimer(Some(self.main), TRAY);
@@ -424,6 +455,7 @@ impl App {
             let m = self.metrics();
             self.readings = self.sensors.as_mut().map(|s| s.read(&m)).unwrap_or_default();
         }
+        self.share_status();
         self.refresh(false);
     }
 
@@ -487,12 +519,8 @@ impl App {
         // said once, not again with every change of the settings
         if on && std::mem::replace(&mut self.busy_keys, busy.clone()) != busy && !busy.is_empty() {
             log(&format!("hotkeys taken: {}", busy.join(", ")));
-            tray::balloon(
-                self.main,
-                true,
-                "Hotkey is taken",
-                &format!("{} is used by another program. Pick a different key in the settings.", busy.join(", ")),
-            );
+            let w = self.words();
+            tray::balloon(self.main, true, w.key_taken_title, &fill(w.key_taken_text, &[&busy.join(", ")]));
         }
     }
 }
@@ -519,21 +547,14 @@ impl App {
     fn report_update(&self) {
         let mut state = update::State::load(&data_dir());
         let before = state.clone();
+        let w = self.words();
         match state.outcome(update::Version::current()) {
-            update::Outcome::Updated => tray::balloon(
-                self.main,
-                false,
-                "Minitoring was updated",
-                &format!("This is version {}. What's new: github.com/Perchusha/minitoring/releases", update::Version::current()),
-            ),
+            update::Outcome::Updated => {
+                tray::balloon(self.main, false, w.updated_title, &fill(w.updated_text, &[&update::Version::current()]))
+            }
             update::Outcome::Failed(v) => {
                 log(&format!("update to {v} failed, see update.log next to the program"));
-                tray::balloon(
-                    self.main,
-                    true,
-                    "The update didn't work",
-                    &format!("Version {v} could not be installed. You can try again in the settings."),
-                );
+                tray::balloon(self.main, true, w.update_failed_title, &fill(w.update_failed_text, &[&v]));
             }
             update::Outcome::Nothing => {}
         }
@@ -609,8 +630,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let app = |a: &App| {
                     (!a.last_app.is_empty()).then(|| (games::file_name(&a.last_app).to_string(), a.kind_of(&a.last_app) == Kind::Game))
                 };
-                if let Some((cfg, app)) = with(|a| (a.cfg.clone(), app(a))) {
-                    if let Some(c) = tray::menu(h, &cfg, app) {
+                if let Some((cfg, app, words)) = with(|a| (a.cfg.clone(), app(a), a.words())) {
+                    if let Some(c) = tray::menu(h, &cfg, app, words) {
                         let _ = PostMessageW(Some(h), RUN, WPARAM(encode(c)), LPARAM(0));
                     }
                 }
@@ -768,6 +789,8 @@ fn main() {
             device: None,
             readings: Readings::default(),
             sensors: None,
+            // what the sensors said the last time holds until they are asked again
+            status: Status::load(&data_dir()),
             session: None,
             session_wait: 0.0,
             session_error: String::new(),
@@ -795,6 +818,7 @@ fn main() {
             SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(on_minimize), 0, 0, WINEVENT_OUTOFCONTEXT);
         with(|a| {
             a.apply();
+            a.share_status();
             a.register_keys(true);
             a.report_update();
             if first_run {

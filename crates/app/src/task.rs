@@ -22,13 +22,17 @@ fn token<T>(f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
         r
     }
 }
+/// The rights of a running program don't change, so Windows is asked once.
 pub fn elevated() -> bool {
-    token(|t| unsafe {
-        let (mut e, mut n) = (TOKEN_ELEVATION::default(), 0);
-        GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as *mut _), size_of::<TOKEN_ELEVATION>() as u32, &mut n).ok()?;
-        Some(e.TokenIsElevated != 0)
+    static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ELEVATED.get_or_init(|| {
+        token(|t| unsafe {
+            let (mut e, mut n) = (TOKEN_ELEVATION::default(), 0);
+            GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as *mut _), size_of::<TOKEN_ELEVATION>() as u32, &mut n).ok()?;
+            Some(e.TokenIsElevated != 0)
+        })
+        .unwrap_or(false)
     })
-    .unwrap_or(false)
 }
 fn user_sid() -> Option<String> {
     token(|t| unsafe {
