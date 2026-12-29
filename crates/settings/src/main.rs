@@ -21,7 +21,10 @@ use preview::Preview;
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::mpsc::{channel, Receiver, TryRecvError},
+    sync::{
+        mpsc::{channel, Receiver, TryRecvError},
+        Arc,
+    },
     time::{Duration, Instant, SystemTime},
 };
 use widgets::*;
@@ -178,6 +181,9 @@ struct Window {
     welcome: bool,
     picking: Option<Picking>,
     note: Option<(Key, String)>,
+    /// How much room is left under the page that is open. Below zero the page has to be scrolled.
+    #[cfg(test)]
+    spare: f32,
 }
 
 fn set_fonts(ctx: &Context) {
@@ -262,6 +268,8 @@ impl Window {
             logo: None,
             picking: None,
             note: None,
+            #[cfg(test)]
+            spare: 0.0,
         }
     }
     fn modified(&self) -> Option<SystemTime> {
@@ -404,17 +412,30 @@ impl Window {
         }
     }
     /// What the person can't know without a game: in the center everything is one line, and a line can
-    /// be wider than the screen.
-    fn place_note(&mut self, ui: &mut Ui) {
+    /// be wider than the screen. Laid out for the width at hand.
+    fn place_note(&self, ui: &Ui) -> Option<Arc<Galley>> {
         let w = self.w;
         let (wide, screen) = (self.preview.width_px(), system::screen_width());
-        if screen > 0 && wide > screen {
-            ui.add_space(2.0);
-            ui.label(RichText::new(fill(w.too_wide, &[&wide, &screen])).font(font(13.0)).color(WARN));
+        let (text, colour) = if screen > 0 && wide > screen {
+            (fill(w.too_wide, &[&wide, &screen]), WARN)
         } else if self.cfg.place == Place::Center && self.cfg.view != View::Minimal {
-            ui.add_space(2.0);
-            muted(ui, w.center_note, 13.0);
+            (w.center_note.to_string(), MUTED)
+        } else {
+            return None;
+        };
+        Some(ui.painter().layout(text, font(13.0), colour, ui.available_width()))
+    }
+    /// The strip with the note about the place under it. The two are `height` tall together, with a note
+    /// and without one: the strip makes room for it. So nothing under them moves when the note comes or
+    /// goes, and a page that fits into the window keeps fitting.
+    fn preview_and_note(&mut self, ui: &mut Ui, height: f32) -> bool {
+        let note = self.place_note(ui);
+        let gap = ui.spacing().item_spacing.y;
+        let moved = self.preview_strip(ui, height - note.as_ref().map_or(0.0, |n| n.size().y + gap));
+        if let Some(n) = note {
+            ui.label(n);
         }
+        moved
     }
 
     /// The readings in the groups the overlay shows them in, each with the reason if this computer can't tell it.
@@ -582,12 +603,12 @@ impl Window {
             }
             if self.tab == Tab::Overlay {
                 ui.add_space(8.0);
-                changed |= self.preview_strip(ui, 140.0);
+                changed |= self.preview_and_note(ui, 140.0);
             }
         });
         // every page remembers for itself how far it was scrolled
-        ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| {
-            Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 14 }).show(ui, |ui| {
+        let _page = ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| {
+            Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 10 }).show(ui, |ui| {
                 changed |= match self.tab {
                     Tab::Overlay => self.look_page(ui),
                     Tab::Games => self.games_page(ui),
@@ -595,6 +616,10 @@ impl Window {
                 };
             });
         });
+        #[cfg(test)]
+        {
+            self.spare = _page.inner_rect.height() - _page.content_size.y;
+        }
         if changed {
             self.save();
         }
@@ -605,7 +630,6 @@ impl Window {
         let mut changed = self.readings(ui);
         ui.add_space(12.0);
         self.place_choice(ui);
-        self.place_note(ui);
         ui.add_space(12.0);
         changed |= self.size_and_background(ui);
         changed
@@ -771,12 +795,11 @@ impl Window {
         ui.label(RichText::new(w.ready).font(bold(20.0)).color(TEXT));
         muted(ui, w.ready_note, 14.0);
         ui.add_space(6.0);
-        let moved = self.preview_strip(ui, 108.0);
+        let moved = self.preview_and_note(ui, 108.0);
         ui.add_space(10.0);
         self.view_choice(ui);
         ui.add_space(10.0);
         self.place_choice(ui);
-        self.place_note(ui);
         ui.add_space(12.0);
         title(ui, w.hotkey);
         self.key_row(ui, Key::Toggle);
@@ -865,9 +888,13 @@ impl Window {
         inside.set_clip_rect(panel.shrink(1.0).intersect(ui.clip_rect()));
         inside.spacing_mut().item_spacing = vec2(8.0, 6.0);
         if self.welcome {
-            ScrollArea::vertical().auto_shrink(false).show(&mut inside, |ui| {
+            let _page = ScrollArea::vertical().auto_shrink(false).show(&mut inside, |ui| {
                 Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 14, bottom: 14 }).show(ui, |ui| self.first_run(ui));
             });
+            #[cfg(test)]
+            {
+                self.spare = _page.inner_rect.height() - _page.content_size.y;
+            }
         } else {
             self.all_settings(&mut inside);
             self.footer(ui);
@@ -930,7 +957,8 @@ impl eframe::App for Window {
 const WIDTH: f32 = 520.0;
 /// The look page fits into this without scrolling.
 const HEIGHT: f32 = 980.0;
-const WELCOME_HEIGHT: f32 = 620.0;
+/// The first start fits into this, in the language with the longer texts too.
+const WELCOME_HEIGHT: f32 = 626.0;
 /// The title bar and the line at the bottom.
 const BAR: f32 = 44.0;
 const FOOT: f32 = 34.0;
@@ -978,13 +1006,16 @@ mod tests {
         dir: PathBuf,
         /// What the window has asked of the system so far: to close, to move, to get smaller.
         asked: Vec<ViewportCommand>,
+        /// How tall the window is.
+        height: f32,
     }
     impl Page {
         fn new(name: &str, cfg: Config) -> Self {
             let dir = std::env::temp_dir().join(format!("minitoring-page-{name}-{}", std::process::id()));
             let ctx = Context::default();
             set_fonts(&ctx);
-            let mut p = Self { ctx, w: Window::with(cfg, dir.join("config.toml"), Tab::Overlay), dir, asked: Vec::new() };
+            // tall enough for every page to be seen whole
+            let mut p = Self { ctx, w: Window::with(cfg, dir.join("config.toml"), Tab::Overlay), dir, asked: Vec::new(), height: 1000.0 };
             p.w.welcome = false;
             p.frame(vec![]);
             p.frame(vec![]);
@@ -992,11 +1023,12 @@ mod tests {
         }
         /// Draws one frame and returns every text on it with its place.
         fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Rect)> {
-            // tall enough for every page to be seen whole
-            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 1000.0))), events, ..Default::default() };
+            let input =
+                RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, self.height))), events, ..Default::default() };
             let w = &mut self.w;
             let mut out = self.ctx.run_ui(input, |ui| {
-                CentralPanel::default().show(ui, |ui| w.page(ui));
+                CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| w.page(ui));
+                // as the real window does
             });
             out.textures_delta.clear(); // nothing is drawn for real
             self.asked.extend(out.viewport_output.values().flat_map(|v| v.commands.iter().cloned()));
@@ -1031,6 +1063,38 @@ mod tests {
         }
     }
 
+    /// A page that was laid out to fit has no scroll bar: the look page in every view and place, with the
+    /// note about the center and with the warning that takes two lines, and the first start. In both languages.
+    #[test]
+    fn pages_fit_into_the_window_without_scrolling() {
+        let page = |name: &str, cfg: Config, welcome: bool| {
+            let mut p = Page::new(name, cfg);
+            (p.w.welcome, p.height) = (welcome, if welcome { WELCOME_HEIGHT } else { HEIGHT });
+            for _ in 0..3 {
+                p.frame(vec![]);
+            }
+            p
+        };
+        for language in [Language::En, Language::Ru] {
+            for view in View::ALL {
+                for place in Place::ALL {
+                    let cfg = Config { language, view, place, ..Config::default() };
+                    let (look, first) = (page("fit", cfg.clone(), false), page("fit-first", cfg, true));
+                    assert!(look.w.spare >= 0.0, "{language:?} {view:?} {place:?}: {} px too long", -look.w.spare);
+                    assert!(first.w.spare >= 0.0, "{language:?} {view:?} {place:?}, first start: {} px too long", -first.w.spare);
+                }
+            }
+            // every reading in the largest font is a line wider than the screen
+            let mut cfg = Config { language, view: View::Graph, place: Place::Center, font_px: 24, ..Config::default() };
+            let m = cfg.metrics_mut(View::Graph);
+            (m.power, m.core, m.clock, m.vram, m.ram) = (true, true, true, true, true);
+            (m.low01, m.low1, m.graph, m.frame_time, m.time) = (true, true, true, true, true);
+            let mut wide = page("fit-wide", cfg, false);
+            let warning = fill(language.words("en").too_wide, &[&wide.w.preview.width_px(), &1280]);
+            assert!(wide.has(&warning), "{warning}");
+            assert!(wide.w.spare >= 0.0, "{language:?} with the warning: {} px too long", -wide.w.spare);
+        }
+    }
     #[test]
     fn the_window_has_its_own_title_bar() {
         let mut p = Page::new("bar", Config::default());
