@@ -106,6 +106,10 @@ struct App {
     /// delay, and when that is written down.
     fed: f64,
     late: (u32, f64, f64),
+    /// The longest this program took over its own work since the log last told of a wait, in seconds: a
+    /// whole tick, the sensors in it, and a step of the graph. A wait that is longer than these was not
+    /// its own doing.
+    own: [f64; 3],
     /// How often the numbers are read now, in ms; 0 while they are not read at all.
     tick_ms: u32,
     sim: Option<Sim>,
@@ -445,9 +449,14 @@ impl App {
         }
     }
 
-    /// Moves new frames into the statistics and the graphs.
+    /// A step of the graphs, ten times a second.
     fn collect(&mut self) {
         self.watch_the_clock();
+        self.feed();
+        self.took(2, self.fed);
+    }
+    /// Moves new frames into the statistics and the graphs.
+    fn feed(&mut self) {
         if let Some(s) = &mut self.sim {
             self.queue.clear();
             let end = now();
@@ -488,12 +497,19 @@ impl App {
             self.late = (self.late.0 + 1, self.late.1.max(waited), self.late.2);
         }
         if self.late.0 > 0 && t >= self.late.2 {
-            log(&format!("graph: kept waiting {} times, up to {:.0} ms", self.late.0, self.late.1 * 1000.0));
-            self.late = (0, 0.0, t + 60.0);
+            let [tick, sensors, graph] = self.own.map(|s| (s * 1000.0).round());
+            let own = format!("own work at most: a tick {tick} ms, the sensors in it {sensors} ms, a step of the graph {graph} ms");
+            log(&format!("graph: kept waiting {} times, up to {:.0} ms; {own}", self.late.0, self.late.1 * 1000.0));
+            (self.late, self.own) = ((0, 0.0, t + 60.0), [0.0; 3]);
         }
+    }
+    /// Notes how long a piece of this program's own work took, counted from `since`.
+    fn took(&mut self, what: usize, since: f64) {
+        self.own[what] = self.own[what].max(now() - since);
     }
 
     fn tick(&mut self) {
+        let start = now();
         self.collect();
         self.check_windows();
         // Windows tells about every change, but a store app may get its real process only later
@@ -512,11 +528,13 @@ impl App {
         }
         self.watch_unknown();
         if self.cfg.on_desktop || self.games.iter().any(|g| area_of(g.window, g.pid == self.pid).is_some()) {
-            let m = self.metrics();
+            let (m, t) = (self.metrics(), now());
             self.readings = self.sensors.as_mut().map(|s| s.read(&m)).unwrap_or_default();
+            self.took(1, t);
         }
         self.share_status();
         self.refresh(false);
+        self.took(0, start);
     }
 
     fn save(&self) {
@@ -873,6 +891,7 @@ fn main() {
             graph_on: false,
             fed: 0.0,
             late: (0, 0.0, 0.0),
+            own: [0.0; 3],
             tick_ms: 0,
             sim,
         };
